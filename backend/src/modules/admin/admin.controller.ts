@@ -58,8 +58,8 @@ export async function createUser(req: Request, res: Response): Promise<void> {
     title?: string | null;
     childIds?: string[];
   };
-  if (!['therapist', 'parent'].includes(role)) {
-    res.status(400).json({ error: 'Role must be therapist or parent' });
+  if (!['admin', 'therapist', 'parent'].includes(role)) {
+    res.status(400).json({ error: 'Role must be admin, therapist, or parent' });
     return;
   }
   const tenantId = getTenantId();
@@ -139,8 +139,9 @@ export async function getUser(req: Request, res: Response): Promise<void> {
 
 export async function updateUser(req: Request, res: Response): Promise<void> {
   const id = req.params.id as string;
-  const { fullName, title, password, childIds, mobileNumber, showMobileToParents } = req.body as {
+  const { fullName, role, title, password, childIds, mobileNumber, showMobileToParents } = req.body as {
     fullName?: string;
+    role?: 'admin' | 'therapist' | 'parent';
     title?: string | null;
     password?: string;
     childIds?: string[];
@@ -152,18 +153,47 @@ export async function updateUser(req: Request, res: Response): Promise<void> {
     res.status(404).json({ error: 'User not found' });
     return;
   }
+  if (user.role === 'super_admin') {
+    res.status(403).json({ error: 'Cannot modify a platform super admin account here' });
+    return;
+  }
+  if (role !== undefined && role !== user.role) {
+    if (!['admin', 'therapist', 'parent'].includes(role)) {
+      res.status(400).json({ error: 'Role must be admin, therapist, or parent' });
+      return;
+    }
+    if (id === req.user!.userId) {
+      res.status(400).json({ error: 'You cannot change your own role' });
+      return;
+    }
+    if (role === 'therapist') {
+      await enforceTherapistQuota(getTenantId());
+    }
+  }
+  const effectiveRole = role ?? user.role;
   const updateData: Parameters<typeof authService.updateUser>[1] = {
     fullName: fullName?.trim(),
+    role: role && role !== user.role ? role : undefined,
     title: title !== undefined ? (title === null || title === '' ? null : String(title).trim()) : undefined,
     password: password && password.length > 0 ? password : undefined,
   };
   if (mobileNumber !== undefined) updateData.mobileNumber = mobileNumber === null || mobileNumber === '' ? null : String(mobileNumber).trim() || null;
-  if (user.role === 'therapist' && showMobileToParents !== undefined) updateData.showMobileToParents = showMobileToParents === true;
+  if (effectiveRole === 'therapist' && showMobileToParents !== undefined) updateData.showMobileToParents = showMobileToParents === true;
   const updated = await authService.updateUser(id, updateData);
   const userToReturn = updated ?? user;
-  if (!updated && !(user.role === 'parent' && childIds !== undefined && Array.isArray(childIds))) {
+  if (!updated && !(effectiveRole === 'parent' && childIds !== undefined && Array.isArray(childIds))) {
     res.status(400).json({ error: 'Nothing to update' });
     return;
+  }
+  if (role && role !== user.role) {
+    await auditService
+      .log({
+        action: 'user_role_changed',
+        userId: id,
+        adminId: req.user!.userId,
+        details: { email: user.email, oldRole: user.role, newRole: role },
+      })
+      .catch((err) => console.error('[audit] user_role_changed failed:', err));
   }
   if (userToReturn.role === 'parent' && childIds !== undefined && Array.isArray(childIds)) {
     const validIds = childIds.filter((c): c is string => typeof c === 'string' && /^[0-9a-f-]{36}$/i.test(c));

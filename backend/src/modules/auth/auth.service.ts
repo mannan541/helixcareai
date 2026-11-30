@@ -306,7 +306,14 @@ export function signToken(payload: JwtPayload): string {
 
 export async function updateUser(
   id: string,
-  data: { fullName?: string; password?: string; title?: string | null; mobileNumber?: string | null; showMobileToParents?: boolean }
+  data: {
+    fullName?: string;
+    role?: 'admin' | 'therapist' | 'parent';
+    password?: string;
+    title?: string | null;
+    mobileNumber?: string | null;
+    showMobileToParents?: boolean;
+  }
 ): Promise<{ id: string; email: string; full_name: string; role: string; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean } | null> {
   const updates: string[] = [];
   const values: unknown[] = [];
@@ -314,6 +321,10 @@ export async function updateUser(
   if (data.fullName !== undefined) {
     updates.push(`full_name = $${i++}`);
     values.push(data.fullName.trim());
+  }
+  if (data.role !== undefined && ['admin', 'therapist', 'parent'].includes(data.role)) {
+    updates.push(`role = $${i++}`);
+    values.push(data.role);
   }
   if (data.password !== undefined && data.password.length > 0) {
     updates.push(`password_hash = $${i++}`);

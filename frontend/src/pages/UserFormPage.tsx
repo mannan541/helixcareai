@@ -4,6 +4,7 @@ import { createUser, getUser, updateUser } from '../api/admin';
 import { listChildren } from '../api/children';
 import type { Child } from '../api/types';
 import { errorMessage } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { Card, Field, inputCls, btnPrimary, btnSecondary, PageTitle, Spinner, ErrorMessage } from '../components/ui';
 import BackButton from '../components/BackButton';
 
@@ -20,8 +21,10 @@ const THERAPIST_TITLES = [
 ];
 
 export default function UserFormPage() {
+  const { user: currentUser } = useAuth();
   const { userId } = useParams<{ userId?: string }>();
   const isEdit = Boolean(userId);
+  const isSelf = Boolean(userId && currentUser?.id === userId);
   const navigate = useNavigate();
   const [children, setChildren] = useState<Child[]>([]);
   const [loading, setLoading] = useState(isEdit);
@@ -31,13 +34,13 @@ export default function UserFormPage() {
 
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
-  const [role, setRole] = useState<'therapist' | 'parent'>('therapist');
+  const [role, setRole] = useState<'admin' | 'therapist' | 'parent'>('therapist');
   const [title, setTitle] = useState('');
   const [password, setPassword] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
   const [showMobileToParents, setShowMobileToParents] = useState(false);
   const [childIds, setChildIds] = useState<string[]>([]);
-  const [editRole, setEditRole] = useState<string>('');
+  const [editRole, setEditRole] = useState<'admin' | 'therapist' | 'parent'>('therapist');
   const [customTitle, setCustomTitle] = useState(false);
 
   useEffect(() => {
@@ -47,7 +50,7 @@ export default function UserFormPage() {
       .then((u) => {
         setEmail(u.email);
         setFullName(u.fullName);
-        setEditRole(u.role);
+        setEditRole(u.role === 'admin' || u.role === 'parent' ? u.role : 'therapist');
         setTitle(u.title ?? '');
         setCustomTitle(Boolean(u.title) && !THERAPIST_TITLES.includes(u.title ?? ''));
         setMobileNumber(u.mobileNumber ?? '');
@@ -66,6 +69,7 @@ export default function UserFormPage() {
       if (isEdit && userId) {
         await updateUser(userId, {
           fullName: fullName.trim() || undefined,
+          role: isSelf ? undefined : editRole,
           title: title.trim() === '' ? null : title.trim(),
           password: password.trim() || undefined,
           childIds: editRole === 'parent' ? childIds : undefined,
@@ -117,18 +121,25 @@ export default function UserFormPage() {
           <Field label="Full name" required>
             <input className={inputCls} value={fullName} onChange={(e) => setFullName(e.target.value)} required />
           </Field>
-          {!isEdit && (
-            <Field label="Role" required>
-              <select
-                className={inputCls}
-                value={role}
-                onChange={(e) => setRole(e.target.value as 'therapist' | 'parent')}
-              >
-                <option value="therapist">Therapist</option>
-                <option value="parent">Parent</option>
-              </select>
-            </Field>
-          )}
+          <Field label="Role" required>
+            <select
+              className={inputCls}
+              value={activeRole}
+              disabled={isSelf}
+              onChange={(e) => {
+                const next = e.target.value as 'admin' | 'therapist' | 'parent';
+                if (isEdit) setEditRole(next);
+                else setRole(next);
+              }}
+            >
+              <option value="therapist">Therapist</option>
+              <option value="parent">Parent</option>
+              <option value="admin">Admin</option>
+            </select>
+            {isSelf && (
+              <p className="mt-1 text-xs text-slate-500">You cannot change your own role.</p>
+            )}
+          </Field>
           <Field label="Title">
             {activeRole === 'therapist' ? (
               <div className="space-y-2">

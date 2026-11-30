@@ -17,7 +17,7 @@ router.post(
   validate([
     body('email').isEmail().normalizeEmail(),
     body('fullName').trim().notEmpty(),
-    body('role').isIn(['therapist', 'parent']),
+    body('role').isIn(['admin', 'therapist', 'parent']),
     body('title').optional().isString(),
     body('childIds').optional().isArray(),
     body('childIds.*').optional().isUUID(),
@@ -40,6 +40,7 @@ router.get(
 const updateUserValidations = [
   param('id').isUUID(),
   body('fullName').optional().trim().notEmpty(),
+  body('role').optional().isIn(['admin', 'therapist', 'parent']),
   body('title').optional({ nullable: true }).custom((val) => val === null || typeof val === 'string'),
   body('password').optional().isString().isLength({ min: 8 }),
   body('childIds').optional().isArray(),
