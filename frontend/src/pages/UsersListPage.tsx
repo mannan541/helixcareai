@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { listUsers, approveUser, disableUser, enableUser, deleteUser } from '../api/admin';
+import { listUsers, approveUser, disableUser, enableUser, deleteUser, updateUser } from '../api/admin';
 import type { User } from '../api/types';
 import { errorMessage } from '../api/client';
 import {
@@ -24,6 +24,7 @@ export default function UsersListPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
+  const [promoteTarget, setPromoteTarget] = useState<User | null>(null);
 
   const load = async (q = query) => {
     setLoading(true);
@@ -163,6 +164,14 @@ export default function UsersListPage() {
                       Approve
                     </button>
                   )}
+                  {u.role !== 'admin' && (
+                    <button
+                      className="rounded-lg border border-indigo-300 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                      onClick={() => setPromoteTarget(u)}
+                    >
+                      Make Admin
+                    </button>
+                  )}
                   <button
                     className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     onClick={() => navigate(`/users/${u.id}/edit`)}
@@ -212,6 +221,19 @@ export default function UsersListPage() {
           act(() => deleteUser(id));
         }}
         onCancel={() => setDeleteTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={promoteTarget != null}
+        title="Make Admin"
+        message={`Promote ${promoteTarget?.fullName} (${promoteTarget?.email}) to clinic Admin? They will have full admin access for this clinic.`}
+        confirmLabel="Make Admin"
+        onConfirm={() => {
+          const id = promoteTarget!.id;
+          setPromoteTarget(null);
+          act(() => updateUser(id, { role: 'admin' }));
+        }}
+        onCancel={() => setPromoteTarget(null)}
       />
     </div>
   );
