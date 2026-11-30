@@ -9,6 +9,7 @@ export const api = axios.create({
 });
 
 const TOKEN_KEY = 'helixcareai_token';
+const TENANT_OVERRIDE_KEY = 'helixcareai_tenant_override';
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -16,7 +17,19 @@ export function getToken(): string | null {
 
 export function setToken(token: string | null): void {
   if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
+  else {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(TENANT_OVERRIDE_KEY);
+  }
+}
+
+export function getTenantOverride(): string | null {
+  return localStorage.getItem(TENANT_OVERRIDE_KEY);
+}
+
+export function setTenantOverride(tenantId: string | null): void {
+  if (tenantId) localStorage.setItem(TENANT_OVERRIDE_KEY, tenantId);
+  else localStorage.removeItem(TENANT_OVERRIDE_KEY);
 }
 
 let onUnauthorized: (() => void) | null = null;
@@ -27,6 +40,8 @@ export function setOnUnauthorized(cb: () => void): void {
 api.interceptors.request.use((config) => {
   const token = getToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  const tenantOverride = getTenantOverride();
+  if (tenantOverride) config.headers['X-Tenant-Id'] = tenantOverride;
   // Let the browser set multipart boundary — a manual Content-Type breaks file uploads.
   if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
     delete config.headers['Content-Type'];

@@ -1,4 +1,5 @@
 import { query } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
 import * as embeddingService from './embeddingService';
 import { buildSessionEmbeddingText } from './sessionEmbeddingText';
 
@@ -18,6 +19,7 @@ export async function storeSessionData(
   childId: string,
   data: SessionEmbeddingInput
 ): Promise<void> {
+  const tenantId = getTenantId();
   const text = buildSessionEmbeddingText({
     session_date: data.sessionDate,
     duration_minutes: data.durationMinutes,
@@ -26,18 +28,18 @@ export async function storeSessionData(
   });
 
   if (!text) {
-    await query('DELETE FROM therapy_embeddings WHERE session_id = $1', [sessionId]);
+    await query('DELETE FROM therapy_embeddings WHERE session_id = $1 AND tenant_id = $2', [sessionId, tenantId]);
     return;
   }
 
   try {
     const embedding = await embeddingService.generateEmbedding(text);
     const vectorStr = `[${embedding.join(',')}]`;
-    await query('DELETE FROM therapy_embeddings WHERE session_id = $1', [sessionId]);
+    await query('DELETE FROM therapy_embeddings WHERE session_id = $1 AND tenant_id = $2', [sessionId, tenantId]);
     await query(
-      `INSERT INTO therapy_embeddings (child_id, session_id, note_text, embedding)
-       VALUES ($1, $2, $3, $4::vector)`,
-      [childId, sessionId, text, vectorStr]
+      `INSERT INTO therapy_embeddings (tenant_id, child_id, session_id, note_text, embedding)
+       VALUES ($1, $2, $3, $4, $5::vector)`,
+      [tenantId, childId, sessionId, text, vectorStr]
     );
   } catch (err) {
     console.error('[therapyEmbeddingStorage] storeSessionData failed:', err);
@@ -90,31 +92,34 @@ async function indexSessionRows(rows: SessionRowForEmbed[]): Promise<{ indexed: 
 export async function syncMissingSessionEmbeddings(
   childId: string
 ): Promise<{ synced: number; skipped: number }> {
+  const tenantId = getTenantId();
   const rows = await query<SessionRowForEmbed>(
     `SELECT s.id, s.child_id, s.session_date, s.duration_minutes, s.notes_text, s.structured_metrics
      FROM sessions s
      LEFT JOIN therapy_embeddings te ON te.session_id = s.id
-     WHERE s.child_id = $1 AND te.id IS NULL
+     WHERE s.child_id = $1 AND s.tenant_id = $2 AND te.id IS NULL
      ORDER BY s.session_date ASC`,
-    [childId]
+    [childId, tenantId]
   );
   const result = await indexSessionRows(rows);
   return { synced: result.indexed, skipped: result.skipped };
 }
 
 /**
- * Sync missing embeddings for every child that has unindexed sessions.
+ * Sync missing embeddings for every child in the active tenant that has unindexed sessions.
  */
 export async function syncAllMissingSessionEmbeddings(): Promise<{
   children: number;
   synced: number;
   skipped: number;
 }> {
+  const tenantId = getTenantId();
   const childRows = await query<{ child_id: string }>(
     `SELECT DISTINCT s.child_id
      FROM sessions s
      LEFT JOIN therapy_embeddings te ON te.session_id = s.id
-     WHERE te.id IS NULL`
+     WHERE s.tenant_id = $1 AND te.id IS NULL`,
+    [tenantId]
   );
 
   let synced = 0;
@@ -131,27 +136,30 @@ export async function syncAllMissingSessionEmbeddings(): Promise<{
  * Rebuild embeddings for all sessions of a child (e.g. after migration or backfill).
  */
 export async function reindexChildSessions(childId: string): Promise<{ indexed: number; skipped: number }> {
+  const tenantId = getTenantId();
   const rows = await query<SessionRowForEmbed>(
     `SELECT id, child_id, session_date, duration_minutes, notes_text, structured_metrics
-     FROM sessions WHERE child_id = $1 ORDER BY session_date ASC`,
-    [childId]
+     FROM sessions WHERE child_id = $1 AND tenant_id = $2 ORDER BY session_date ASC`,
+    [childId, tenantId]
   );
   return indexSessionRows(rows);
 }
 
 /**
- * Full reindex for every child with sessions.
+ * Full reindex for every child with sessions in the active tenant.
  */
 export async function reindexAllChildren(): Promise<{
   children: number;
   indexed: number;
   skipped: number;
 }> {
+  const tenantId = getTenantId();
   const childRows = await query<{ id: string }>(
     `SELECT DISTINCT c.id
      FROM children c
      INNER JOIN sessions s ON s.child_id = c.id
-     WHERE c.deleted_at IS NULL`
+     WHERE c.tenant_id = $1 AND c.deleted_at IS NULL`,
+    [tenantId]
   );
 
   let indexed = 0;

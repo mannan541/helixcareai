@@ -1,4 +1,6 @@
 import { query, queryOne } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
+import { enforceChildQuota } from '../../middleware/quota';
 
 
 
@@ -84,10 +86,12 @@ export type ChildCreateData = {
   status?: string;
 };
 
-/** Returns next child code in form CH001, CH002, ... */
+/** Returns next child code in form CH001, CH002, ... scoped per tenant */
 export async function generateNextChildCode(): Promise<string> {
+  const tenantId = getTenantId();
   const rows = await query<{ child_code: string }>(
-    `SELECT child_code FROM children WHERE child_code IS NOT NULL AND child_code ~ '^CH[0-9]+\$' ORDER BY (SUBSTRING(child_code FROM 3))::INT DESC NULLS LAST LIMIT 1`
+    `SELECT child_code FROM children WHERE tenant_id = $1 AND child_code IS NOT NULL AND child_code ~ '^CH[0-9]+\$' ORDER BY (SUBSTRING(child_code FROM 3))::INT DESC NULLS LAST LIMIT 1`,
+    [tenantId]
   );
   const last = rows[0]?.child_code;
   const nextNum = last ? parseInt(last.replace(/^CH/i, ''), 10) + 1 : 1;
@@ -95,9 +99,12 @@ export async function generateNextChildCode(): Promise<string> {
 }
 
 export async function create(userId: string, data: ChildCreateData): Promise<ChildRow> {
+  const tenantId = getTenantId();
+  await enforceChildQuota(tenantId);
   const childCode = (data.childCode?.trim() || null) ?? await generateNextChildCode();
-  const cols = ['user_id', 'first_name', 'last_name', 'date_of_birth', 'notes', 'diagnosis', 'referred_by', 'created_by', 'child_code'];
+  const cols = ['tenant_id', 'user_id', 'first_name', 'last_name', 'date_of_birth', 'notes', 'diagnosis', 'referred_by', 'created_by', 'child_code'];
   const vals: unknown[] = [
+    tenantId,
     userId,
     data.firstName.trim(),
     data.lastName.trim(),
@@ -108,7 +115,7 @@ export async function create(userId: string, data: ChildCreateData): Promise<Chi
     userId,
     childCode,
   ];
-  let i = 10;
+  let i = 11;
   if (data.gender != null) { cols.push('gender'); vals.push(data.gender.trim() || null); i++; }
   if (data.profilePhoto != null) { cols.push('profile_photo'); vals.push(data.profilePhoto.trim() || null); i++; }
   if (data.diagnosisType != null) { cols.push('diagnosis_type'); vals.push(data.diagnosisType.trim() || null); i++; }
@@ -144,35 +151,40 @@ export async function create(userId: string, data: ChildCreateData): Promise<Chi
 }
 
 export async function findById(id: string): Promise<ChildRow | null> {
-  return queryOne<ChildRow>(`SELECT * FROM children WHERE id = $1`, [id]);
+  const tenantId = getTenantId();
+  return queryOne<ChildRow>(`SELECT * FROM children WHERE id = $1 AND tenant_id = $2`, [id, tenantId]);
 }
 
 export type TherapyCenterRow = { id: string; name: string };
 export type TherapyPlanRow = { id: string; name: string };
 
 export async function listTherapyCenters(): Promise<TherapyCenterRow[]> {
-  return query<TherapyCenterRow>('SELECT id, name FROM therapy_centers ORDER BY name');
+  const tenantId = getTenantId();
+  return query<TherapyCenterRow>('SELECT id, name FROM therapy_centers WHERE tenant_id = $1 ORDER BY name', [tenantId]);
 }
 
 export async function listTherapyPlans(): Promise<TherapyPlanRow[]> {
-  return query<TherapyPlanRow>('SELECT id, name FROM therapy_plans ORDER BY name');
+  const tenantId = getTenantId();
+  return query<TherapyPlanRow>('SELECT id, name FROM therapy_plans WHERE tenant_id = $1 ORDER BY name', [tenantId]);
 }
 
 export async function getChildTherapistIds(childId: string): Promise<string[]> {
+  const tenantId = getTenantId();
   const rows = await query<{ therapist_id: string }>(
-    'SELECT therapist_id FROM child_therapists WHERE child_id = $1 ORDER BY created_at',
-    [childId]
+    'SELECT therapist_id FROM child_therapists WHERE child_id = $1 AND tenant_id = $2 ORDER BY created_at',
+    [childId, tenantId]
   );
   return rows.map((r) => r.therapist_id);
 }
 
 export async function setChildTherapists(childId: string, therapistIds: string[]): Promise<void> {
-  await query('DELETE FROM child_therapists WHERE child_id = $1', [childId]);
+  const tenantId = getTenantId();
+  await query('DELETE FROM child_therapists WHERE child_id = $1 AND tenant_id = $2', [childId, tenantId]);
   for (const tid of therapistIds) {
     if (tid && /^[0-9a-f-]{36}$/i.test(tid)) {
       await query(
-        'INSERT INTO child_therapists (child_id, therapist_id) VALUES ($1, $2) ON CONFLICT (child_id, therapist_id) DO NOTHING',
-        [childId, tid]
+        'INSERT INTO child_therapists (tenant_id, child_id, therapist_id) VALUES ($1, $2, $3) ON CONFLICT (child_id, therapist_id) DO NOTHING',
+        [tenantId, childId, tid]
       );
     }
   }
@@ -183,13 +195,14 @@ export async function findByUserId(
   role: string,
   opts?: { limit: number; offset: number; search?: string }
 ): Promise<{ rows: ChildRow[]; total: number }> {
+  const tenantId = getTenantId();
   const limit = opts ? Math.min(Math.max(opts.limit, 1), 100) : 9999;
   const offset = opts ? Math.max(opts.offset, 0) : 0;
   const search = opts?.search?.trim();
-  const canListAll = role === 'admin' || role === 'therapist';
-  const conditions: string[] = [];
-  const params: unknown[] = [];
-  let idx = 1;
+  const canListAll = role === 'admin' || role === 'super_admin' || role === 'therapist';
+  const conditions: string[] = ['tenant_id = $1'];
+  const params: unknown[] = [tenantId];
+  let idx = 2;
   if (!canListAll) {
     conditions.push(`user_id = $${idx++}`);
     params.push(userId);
@@ -201,7 +214,7 @@ export async function findByUserId(
     params.push(`%${search}%`);
     idx++;
   }
-  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const where = `WHERE ${conditions.join(' AND ')}`;
   const countRows = await query<{ count: string }>(
     `SELECT COUNT(*)::text as count FROM children ${where}`,
     params
@@ -298,34 +311,38 @@ export async function update(id: string, data: ChildUpdateData): Promise<ChildRo
     values.push((firstId ?? '').trim() || null);
   }
   if (updates.length === 0) return findById(id);
-  values.push(id);
+  const tenantId = getTenantId();
+  values.push(id, tenantId);
   const rows = await query<ChildRow>(
-    `UPDATE children SET ${updates.join(', ')} WHERE id = $${i} RETURNING *`,
+    `UPDATE children SET ${updates.join(', ')} WHERE id = $${i} AND tenant_id = $${i + 1} RETURNING *`,
     values
   );
   return rows[0] ?? null;
 }
 
 export async function remove(id: string, _deletedByUserId: string): Promise<boolean> {
+  const tenantId = getTenantId();
   const result = await query<{ id: string }>(
-    `DELETE FROM children WHERE id = $1 RETURNING id`,
-    [id]
+    `DELETE FROM children WHERE id = $1 AND tenant_id = $2 RETURNING id`,
+    [id, tenantId]
   );
   return result.length > 0;
 }
 
 export async function assignChildrenToUser(childIds: string[], userId: string): Promise<void> {
   if (childIds.length === 0) return;
+  const tenantId = getTenantId();
   for (const childId of childIds) {
-    await query('UPDATE children SET user_id = $1, updated_by = $2, updated_at = NOW() WHERE id = $3', [userId, userId, childId]);
+    await query('UPDATE children SET user_id = $1, updated_by = $2, updated_at = NOW() WHERE id = $3 AND tenant_id = $4', [userId, userId, childId, tenantId]);
   }
 }
 
 /** Get child IDs currently assigned to this user (parent). */
 export async function getChildIdsByUserId(userId: string): Promise<string[]> {
+  const tenantId = getTenantId();
   const rows = await query<{ id: string }>(
-    'SELECT id FROM children WHERE user_id = $1',
-    [userId]
+    'SELECT id FROM children WHERE user_id = $1 AND tenant_id = $2',
+    [userId, tenantId]
   );
   return rows.map((r) => r.id);
 }
@@ -335,26 +352,29 @@ export async function getChildIdsByUserId(userId: string): Promise<string[]> {
  * Then assigns the given childIds to the parent.
  */
 export async function setParentChildren(parentUserId: string, childIds: string[]): Promise<void> {
-  const adminRow = await queryOne<{ id: string }>("SELECT id FROM users WHERE role = 'admin' AND deleted_at IS NULL LIMIT 1");
+  const tenantId = getTenantId();
+  const adminRow = await queryOne<{ id: string }>(
+    "SELECT id FROM users WHERE tenant_id = $1 AND role = 'admin' AND deleted_at IS NULL LIMIT 1",
+    [tenantId]
+  );
   const fallbackUserId = adminRow?.id;
   if (!fallbackUserId) return;
   if (childIds.length === 0) {
     await query(
-      'UPDATE children SET user_id = $1, updated_by = $2, updated_at = NOW() WHERE user_id = $3',
-      [fallbackUserId, parentUserId, parentUserId]
+      'UPDATE children SET user_id = $1, updated_by = $2, updated_at = NOW() WHERE user_id = $3 AND tenant_id = $4',
+      [fallbackUserId, parentUserId, parentUserId, tenantId]
     );
     return;
   }
   await query(
     `UPDATE children SET user_id = $1, updated_by = $2, updated_at = NOW()
-     WHERE user_id = $3 AND id != ALL($4::uuid[])`,
-    [fallbackUserId, parentUserId, parentUserId, childIds]
+     WHERE user_id = $3 AND tenant_id = $4 AND id != ALL($5::uuid[])`,
+    [fallbackUserId, parentUserId, parentUserId, tenantId, childIds]
   );
   await assignChildrenToUser(childIds, parentUserId);
 }
 
 export function canAccessChild(childUserId: string, requestUserId: string, role: string): boolean {
-  console.log('[childrenService.canAccessChild]', { childUserId, requestUserId, role });
-  if (role === 'admin' || role === 'therapist') return true;
+  if (role === 'admin' || role === 'super_admin' || role === 'therapist') return true;
   return childUserId === requestUserId;
 }

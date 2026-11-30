@@ -3,13 +3,14 @@ import * as childrenService from '../children/children.service';
 import * as sessionsService from '../sessions/sessions.service';
 import * as notificationsService from './notifications.service';
 
-/** Call after a new user registers (pending approval). Notifies all admins. */
+/** Call after a new user registers (pending approval). Notifies all admins of the target tenant. */
 export async function notifyAdminsOfSignupRequest(data: {
   email: string;
   fullName: string;
   role: string;
+  tenantId?: string;
 }): Promise<void> {
-  const adminIds = await authService.getAdminUserIds();
+  const adminIds = await authService.getAdminUserIds(data.tenantId);
   if (adminIds.length === 0) return;
   const title = 'New account approval requested';
   const body = `${data.fullName} (${data.email}) has requested access as ${data.role}. Please approve or reject in Pending approvals.`;
@@ -18,7 +19,8 @@ export async function notifyAdminsOfSignupRequest(data: {
     'signup_pending_approval',
     title,
     body,
-    { email: data.email, fullName: data.fullName, role: data.role }
+    { email: data.email, fullName: data.fullName, role: data.role },
+    data.tenantId
   );
 }
 

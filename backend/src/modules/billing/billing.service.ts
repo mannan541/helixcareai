@@ -1,5 +1,11 @@
 import { query, queryOne } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
 import * as childrenService from '../children/children.service';
+
+async function getTenantCurrency(tenantId: string = getTenantId()): Promise<string> {
+  const row = await queryOne<{ currency: string }>('SELECT currency FROM tenants WHERE id = $1', [tenantId]);
+  return row?.currency ?? 'AED';
+}
 
 /** Postgres foreign_key_violation error code. */
 function isForeignKeyViolation(err: unknown): boolean {
@@ -49,10 +55,11 @@ export type InvoiceRow = {
 };
 
 async function nextInvoiceNumber(): Promise<string> {
+  const tenantId = getTenantId();
   const year = new Date().getFullYear();
   const rows = await query<{ count: string }>(
-    `SELECT COUNT(*)::text AS count FROM invoices WHERE EXTRACT(YEAR FROM created_at) = $1`,
-    [year]
+    `SELECT COUNT(*)::text AS count FROM invoices WHERE tenant_id = $1 AND EXTRACT(YEAR FROM created_at) = $2`,
+    [tenantId, year]
   );
   const n = parseInt(rows[0]?.count ?? '0', 10) + 1;
   return `INV-${year}-${String(n).padStart(4, '0')}`;
@@ -61,10 +68,11 @@ async function nextInvoiceNumber(): Promise<string> {
 // ——— Packages ———
 
 export async function listPackages(activeOnly = false): Promise<PackageRow[]> {
+  const tenantId = getTenantId();
   const sql = activeOnly
-    ? 'SELECT * FROM therapy_packages WHERE is_active = true ORDER BY name'
-    : 'SELECT * FROM therapy_packages ORDER BY is_active DESC, name';
-  return query<PackageRow>(sql);
+    ? 'SELECT * FROM therapy_packages WHERE tenant_id = $1 AND is_active = true ORDER BY name'
+    : 'SELECT * FROM therapy_packages WHERE tenant_id = $1 ORDER BY is_active DESC, name';
+  return query<PackageRow>(sql, [tenantId]);
 }
 
 export async function createPackage(data: {
@@ -74,10 +82,12 @@ export async function createPackage(data: {
   priceCents: number;
   currency?: string;
 }): Promise<PackageRow> {
+  const tenantId = getTenantId();
+  const currency = data.currency ?? (await getTenantCurrency(tenantId));
   const rows = await query<PackageRow>(
-    `INSERT INTO therapy_packages (name, description, session_count, price_cents, currency)
-     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-    [data.name.trim(), data.description?.trim() ?? null, data.sessionCount, data.priceCents, data.currency ?? 'AED']
+    `INSERT INTO therapy_packages (tenant_id, name, description, session_count, price_cents, currency)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [tenantId, data.name.trim(), data.description?.trim() ?? null, data.sessionCount, data.priceCents, currency]
   );
   return rows[0];
 }
@@ -86,24 +96,26 @@ export async function updatePackage(
   id: string,
   data: Partial<{ name: string; description: string; sessionCount: number; priceCents: number; isActive: boolean }>
 ): Promise<PackageRow | null> {
+  const tenantId = getTenantId();
   const rows = await query<PackageRow>(
     `UPDATE therapy_packages SET
-       name = COALESCE($2, name),
-       description = COALESCE($3, description),
-       session_count = COALESCE($4, session_count),
-       price_cents = COALESCE($5, price_cents),
-       is_active = COALESCE($6, is_active),
+       name = COALESCE($3, name),
+       description = COALESCE($4, description),
+       session_count = COALESCE($5, session_count),
+       price_cents = COALESCE($6, price_cents),
+       is_active = COALESCE($7, is_active),
        updated_at = NOW()
-     WHERE id = $1 RETURNING *`,
-    [id, data.name?.trim(), data.description?.trim(), data.sessionCount, data.priceCents, data.isActive]
+     WHERE id = $1 AND tenant_id = $2 RETURNING *`,
+    [id, tenantId, data.name?.trim(), data.description?.trim(), data.sessionCount, data.priceCents, data.isActive]
   );
   return rows[0] ?? null;
 }
 
 /** Delete a package template. Fails if it's assigned to any child (FK RESTRICT) — deactivate instead in that case. */
 export async function deletePackage(id: string): Promise<{ ok: boolean; inUse?: boolean }> {
+  const tenantId = getTenantId();
   try {
-    const result = await query('DELETE FROM therapy_packages WHERE id = $1 RETURNING id', [id]);
+    const result = await query('DELETE FROM therapy_packages WHERE id = $1 AND tenant_id = $2 RETURNING id', [id, tenantId]);
     return { ok: result.length > 0 };
   } catch (err) {
     if (isForeignKeyViolation(err)) return { ok: false, inUse: true };
@@ -114,10 +126,11 @@ export async function deletePackage(id: string): Promise<{ ok: boolean; inUse?: 
 // ——— Subscription plans ———
 
 export async function listPlans(activeOnly = false): Promise<PlanRow[]> {
+  const tenantId = getTenantId();
   const sql = activeOnly
-    ? 'SELECT * FROM subscription_plans WHERE is_active = true ORDER BY name'
-    : 'SELECT * FROM subscription_plans ORDER BY is_active DESC, name';
-  return query<PlanRow>(sql);
+    ? 'SELECT * FROM subscription_plans WHERE tenant_id = $1 AND is_active = true ORDER BY name'
+    : 'SELECT * FROM subscription_plans WHERE tenant_id = $1 ORDER BY is_active DESC, name';
+  return query<PlanRow>(sql, [tenantId]);
 }
 
 export async function createPlan(data: {
@@ -128,16 +141,19 @@ export async function createPlan(data: {
   sessionsIncluded?: number;
   currency?: string;
 }): Promise<PlanRow> {
+  const tenantId = getTenantId();
+  const currency = data.currency ?? (await getTenantCurrency(tenantId));
   const rows = await query<PlanRow>(
-    `INSERT INTO subscription_plans (name, description, interval_months, price_cents, sessions_included, currency)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    `INSERT INTO subscription_plans (tenant_id, name, description, interval_months, price_cents, sessions_included, currency)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
     [
+      tenantId,
       data.name.trim(),
       data.description?.trim() ?? null,
       data.intervalMonths,
       data.priceCents,
       data.sessionsIncluded ?? null,
-      data.currency ?? 'AED',
+      currency,
     ]
   );
   return rows[0];
@@ -154,18 +170,20 @@ export async function updatePlan(
     isActive: boolean;
   }>
 ): Promise<PlanRow | null> {
+  const tenantId = getTenantId();
   const rows = await query<PlanRow>(
     `UPDATE subscription_plans SET
-       name = COALESCE($2, name),
-       description = COALESCE($3, description),
-       interval_months = COALESCE($4, interval_months),
-       price_cents = COALESCE($5, price_cents),
-       sessions_included = COALESCE($6, sessions_included),
-       is_active = COALESCE($7, is_active),
+       name = COALESCE($3, name),
+       description = COALESCE($4, description),
+       interval_months = COALESCE($5, interval_months),
+       price_cents = COALESCE($6, price_cents),
+       sessions_included = COALESCE($7, sessions_included),
+       is_active = COALESCE($8, is_active),
        updated_at = NOW()
-     WHERE id = $1 RETURNING *`,
+     WHERE id = $1 AND tenant_id = $2 RETURNING *`,
     [
       id,
+      tenantId,
       data.name?.trim(),
       data.description?.trim(),
       data.intervalMonths,
@@ -179,8 +197,9 @@ export async function updatePlan(
 
 /** Delete a subscription plan template. Fails if it's assigned to any child (FK RESTRICT) — deactivate instead in that case. */
 export async function deletePlan(id: string): Promise<{ ok: boolean; inUse?: boolean }> {
+  const tenantId = getTenantId();
   try {
-    const result = await query('DELETE FROM subscription_plans WHERE id = $1 RETURNING id', [id]);
+    const result = await query('DELETE FROM subscription_plans WHERE id = $1 AND tenant_id = $2 RETURNING id', [id, tenantId]);
     return { ok: result.length > 0 };
   } catch (err) {
     if (isForeignKeyViolation(err)) return { ok: false, inUse: true };
@@ -205,19 +224,22 @@ export async function createInvoice(
     notes?: string;
   }
 ): Promise<InvoiceRow> {
+  const tenantId = getTenantId();
+  const currency = data.currency ?? (await getTenantCurrency(tenantId));
   const num = await nextInvoiceNumber();
   const rows = await query<InvoiceRow>(
     `INSERT INTO invoices
-       (child_id, invoice_number, title, invoice_type, amount_cents, currency, status, due_date, session_id, package_id, plan_id, notes, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12)
+       (tenant_id, child_id, invoice_number, title, invoice_type, amount_cents, currency, status, due_date, session_id, package_id, plan_id, notes, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11, $12, $13)
      RETURNING *`,
     [
+      tenantId,
       data.childId,
       num,
       data.title.trim(),
       data.invoiceType,
       data.amountCents,
-      data.currency ?? 'AED',
+      currency,
       data.dueDate ?? null,
       data.sessionId ?? null,
       data.packageId ?? null,
@@ -230,18 +252,19 @@ export async function createInvoice(
 }
 
 export async function markInvoicePaid(id: string, paymentMethod?: string, reference?: string): Promise<InvoiceRow | null> {
-  const inv = await queryOne<InvoiceRow>('SELECT * FROM invoices WHERE id = $1', [id]);
+  const tenantId = getTenantId();
+  const inv = await queryOne<InvoiceRow>('SELECT * FROM invoices WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
   if (!inv || inv.status === 'paid') return null;
 
   const rows = await query<InvoiceRow>(
-    `UPDATE invoices SET status = 'paid', paid_at = NOW(), updated_at = NOW() WHERE id = $1 RETURNING *`,
-    [id]
+    `UPDATE invoices SET status = 'paid', paid_at = NOW(), updated_at = NOW() WHERE id = $1 AND tenant_id = $2 RETURNING *`,
+    [id, tenantId]
   );
   const updated = rows[0];
   if (updated) {
     await query(
-      `INSERT INTO invoice_payments (invoice_id, amount_cents, payment_method, reference) VALUES ($1, $2, $3, $4)`,
-      [id, inv.amount_cents, paymentMethod ?? 'manual', reference ?? null]
+      `INSERT INTO invoice_payments (tenant_id, invoice_id, amount_cents, payment_method, reference) VALUES ($1, $2, $3, $4, $5)`,
+      [tenantId, id, inv.amount_cents, paymentMethod ?? 'manual', reference ?? null]
     );
   }
   return updated ?? null;
@@ -252,20 +275,21 @@ export async function updateInvoice(
   id: string,
   data: Partial<{ title: string; amountCents: number; currency: string; dueDate: string | null; notes: string | null }>
 ): Promise<{ ok: boolean; reason?: 'not_found' | 'already_paid'; invoice?: InvoiceRow }> {
-  const existing = await queryOne<InvoiceRow>('SELECT * FROM invoices WHERE id = $1', [id]);
+  const tenantId = getTenantId();
+  const existing = await queryOne<InvoiceRow>('SELECT * FROM invoices WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
   if (!existing) return { ok: false, reason: 'not_found' };
   if (existing.status === 'paid') return { ok: false, reason: 'already_paid' };
 
   const rows = await query<InvoiceRow>(
     `UPDATE invoices SET
-       title = COALESCE($2, title),
-       amount_cents = COALESCE($3, amount_cents),
-       currency = COALESCE($4, currency),
-       due_date = COALESCE($5, due_date),
-       notes = COALESCE($6, notes),
+       title = COALESCE($3, title),
+       amount_cents = COALESCE($4, amount_cents),
+       currency = COALESCE($5, currency),
+       due_date = COALESCE($6, due_date),
+       notes = COALESCE($7, notes),
        updated_at = NOW()
-     WHERE id = $1 RETURNING *`,
-    [id, data.title?.trim(), data.amountCents, data.currency, data.dueDate, data.notes?.trim()]
+     WHERE id = $1 AND tenant_id = $2 RETURNING *`,
+    [id, tenantId, data.title?.trim(), data.amountCents, data.currency, data.dueDate, data.notes?.trim()]
   );
   return { ok: true, invoice: rows[0] };
 }
@@ -298,8 +322,9 @@ export async function listInvoices(filters: {
   status?: string;
   limit?: number;
 }): Promise<InvoiceListRow[]> {
-  const params: unknown[] = [];
-  const where: string[] = [];
+  const tenantId = getTenantId();
+  const params: unknown[] = [tenantId];
+  const where: string[] = ['i.tenant_id = $1'];
   if (filters.childId) {
     params.push(filters.childId);
     where.push(`i.child_id = $${params.length}`);
@@ -310,7 +335,7 @@ export async function listInvoices(filters: {
   }
   const limit = Math.min(filters.limit ?? 100, 200);
   params.push(limit);
-  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const whereSql = `WHERE ${where.join(' AND ')}`;
   return query<InvoiceListRow>(
     `SELECT i.*, c.first_name AS child_first_name, c.last_name AS child_last_name
      FROM invoices i
@@ -323,6 +348,7 @@ export async function listInvoices(filters: {
 }
 
 export async function getInvoiceById(id: string): Promise<InvoiceDetailRow | null> {
+  const tenantId = getTenantId();
   return queryOne<InvoiceDetailRow>(
     `SELECT i.*,
             c.first_name AS child_first_name,
@@ -337,18 +363,19 @@ export async function getInvoiceById(id: string): Promise<InvoiceDetailRow | nul
      LEFT JOIN therapy_packages tp ON tp.id = i.package_id
      LEFT JOIN subscription_plans sp ON sp.id = i.plan_id
      LEFT JOIN sessions s ON s.id = i.session_id
-     WHERE i.id = $1`,
-    [id]
+     WHERE i.id = $1 AND i.tenant_id = $2`,
+    [id, tenantId]
   );
 }
 
 export async function listInvoicePayments(invoiceId: string): Promise<InvoicePaymentRow[]> {
+  const tenantId = getTenantId();
   return query<InvoicePaymentRow>(
     `SELECT id, amount_cents, payment_method, reference, paid_at
      FROM invoice_payments
-     WHERE invoice_id = $1
+     WHERE invoice_id = $1 AND tenant_id = $2
      ORDER BY paid_at DESC`,
-    [invoiceId]
+    [invoiceId, tenantId]
   );
 }
 
@@ -356,16 +383,17 @@ export async function billSession(
   userId: string,
   data: { childId: string; sessionId: string; amountCents?: number; dueDate?: string }
 ): Promise<InvoiceRow | null> {
+  const tenantId = getTenantId();
   const session = await queryOne<{ id: string; child_id: string; session_date: string; duration_minutes: number | null }>(
-    'SELECT id, child_id, session_date, duration_minutes FROM sessions WHERE id = $1',
-    [data.sessionId]
+    'SELECT id, child_id, session_date, duration_minutes FROM sessions WHERE id = $1 AND tenant_id = $2',
+    [data.sessionId, tenantId]
   );
   if (!session || session.child_id !== data.childId) return null;
 
-  const existing = await queryOne('SELECT id FROM invoices WHERE session_id = $1', [data.sessionId]);
+  const existing = await queryOne('SELECT id FROM invoices WHERE session_id = $1 AND tenant_id = $2', [data.sessionId, tenantId]);
   if (existing) throw new Error('This session has already been billed');
 
-  const amount = data.amountCents ?? 15000; // default 150.00 AED
+  const amount = data.amountCents ?? 15000;
   const title = `Therapy session — ${session.session_date}${session.duration_minutes ? ` (${session.duration_minutes} min)` : ''}`;
 
   return createInvoice(userId, {
@@ -386,13 +414,14 @@ export async function assignPackageToChild(
   packageId: string,
   generateInvoice = true
 ): Promise<{ childPackage: Record<string, unknown>; invoice?: InvoiceRow } | null> {
-  const pkg = await queryOne<PackageRow>('SELECT * FROM therapy_packages WHERE id = $1 AND is_active = true', [packageId]);
+  const tenantId = getTenantId();
+  const pkg = await queryOne<PackageRow>('SELECT * FROM therapy_packages WHERE id = $1 AND tenant_id = $2 AND is_active = true', [packageId, tenantId]);
   if (!pkg) return null;
 
   const rows = await query(
-    `INSERT INTO child_packages (child_id, package_id, sessions_total, sessions_remaining, amount_cents, currency, status, assigned_by)
-     VALUES ($1, $2, $3, $3, $4, $5, 'active', $6) RETURNING *`,
-    [childId, packageId, pkg.session_count, pkg.price_cents, pkg.currency, userId]
+    `INSERT INTO child_packages (tenant_id, child_id, package_id, sessions_total, sessions_remaining, amount_cents, currency, status, assigned_by)
+     VALUES ($1, $2, $3, $4, $4, $5, $6, 'active', $7) RETURNING *`,
+    [tenantId, childId, packageId, pkg.session_count, pkg.price_cents, pkg.currency, userId]
   );
   const childPackage = rows[0] as Record<string, unknown>;
 
@@ -416,7 +445,8 @@ export async function assignSubscriptionToChild(
   planId: string,
   effectiveFrom?: string
 ): Promise<{ subscription: Record<string, unknown>; invoice: InvoiceRow } | null> {
-  const plan = await queryOne<PlanRow>('SELECT * FROM subscription_plans WHERE id = $1 AND is_active = true', [planId]);
+  const tenantId = getTenantId();
+  const plan = await queryOne<PlanRow>('SELECT * FROM subscription_plans WHERE id = $1 AND tenant_id = $2 AND is_active = true', [planId, tenantId]);
   if (!plan) return null;
 
   const startDate = effectiveFrom ? new Date(effectiveFrom) : new Date();
@@ -424,9 +454,10 @@ export async function assignSubscriptionToChild(
   nextBilling.setMonth(nextBilling.getMonth() + plan.interval_months);
 
   const rows = await query(
-    `INSERT INTO child_subscriptions (child_id, plan_id, amount_cents, currency, status, started_at, next_billing_date, assigned_by)
-     VALUES ($1, $2, $3, $4, 'active', $5, $6, $7) RETURNING *`,
+    `INSERT INTO child_subscriptions (tenant_id, child_id, plan_id, amount_cents, currency, status, started_at, next_billing_date, assigned_by)
+     VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8) RETURNING *`,
     [
+      tenantId,
       childId,
       planId,
       plan.price_cents,
@@ -490,11 +521,12 @@ export type ChildSubscriptionListRow = ChildSubscriptionRow & {
 
 /** All package assignments across all children (admin view), optionally scoped to one child. */
 export async function listChildPackages(childId?: string): Promise<ChildPackageListRow[]> {
-  const params: unknown[] = [];
-  let where = '';
+  const tenantId = getTenantId();
+  const params: unknown[] = [tenantId];
+  let where = 'WHERE cp.tenant_id = $1';
   if (childId) {
     params.push(childId);
-    where = `WHERE cp.child_id = $${params.length}`;
+    where += ` AND cp.child_id = $${params.length}`;
   }
   return query<ChildPackageListRow>(
     `SELECT cp.*, c.first_name AS child_first_name, c.last_name AS child_last_name, p.name AS package_name
@@ -518,31 +550,34 @@ export async function updateChildPackage(
     expiresAt: string | null;
   }>
 ): Promise<ChildPackageRow | null> {
+  const tenantId = getTenantId();
   const rows = await query<ChildPackageRow>(
     `UPDATE child_packages SET
-       sessions_total = COALESCE($2, sessions_total),
-       sessions_remaining = COALESCE($3, sessions_remaining),
-       amount_cents = COALESCE($4, amount_cents),
-       status = COALESCE($5, status),
-       expires_at = COALESCE($6, expires_at)
-     WHERE id = $1 RETURNING *`,
-    [id, data.sessionsTotal, data.sessionsRemaining, data.amountCents, data.status, data.expiresAt]
+       sessions_total = COALESCE($3, sessions_total),
+       sessions_remaining = COALESCE($4, sessions_remaining),
+       amount_cents = COALESCE($5, amount_cents),
+       status = COALESCE($6, status),
+       expires_at = COALESCE($7, expires_at)
+     WHERE id = $1 AND tenant_id = $2 RETURNING *`,
+    [id, tenantId, data.sessionsTotal, data.sessionsRemaining, data.amountCents, data.status, data.expiresAt]
   );
   return rows[0] ?? null;
 }
 
 export async function deleteChildPackage(id: string): Promise<boolean> {
-  const result = await query('DELETE FROM child_packages WHERE id = $1 RETURNING id', [id]);
+  const tenantId = getTenantId();
+  const result = await query('DELETE FROM child_packages WHERE id = $1 AND tenant_id = $2 RETURNING id', [id, tenantId]);
   return result.length > 0;
 }
 
 /** All subscription assignments across all children (admin view), optionally scoped to one child. */
 export async function listChildSubscriptions(childId?: string): Promise<ChildSubscriptionListRow[]> {
-  const params: unknown[] = [];
-  let where = '';
+  const tenantId = getTenantId();
+  const params: unknown[] = [tenantId];
+  let where = 'WHERE cs.tenant_id = $1';
   if (childId) {
     params.push(childId);
-    where = `WHERE cs.child_id = $${params.length}`;
+    where += ` AND cs.child_id = $${params.length}`;
   }
   return query<ChildSubscriptionListRow>(
     `SELECT cs.*, c.first_name AS child_first_name, c.last_name AS child_last_name, sp.name AS plan_name
@@ -564,19 +599,21 @@ export async function updateChildSubscription(
     nextBillingDate: string | null;
   }>
 ): Promise<ChildSubscriptionRow | null> {
+  const tenantId = getTenantId();
   const rows = await query<ChildSubscriptionRow>(
     `UPDATE child_subscriptions SET
-       amount_cents = COALESCE($2, amount_cents),
-       status = COALESCE($3, status),
-       next_billing_date = COALESCE($4, next_billing_date)
-     WHERE id = $1 RETURNING *`,
-    [id, data.amountCents, data.status, data.nextBillingDate]
+       amount_cents = COALESCE($3, amount_cents),
+       status = COALESCE($4, status),
+       next_billing_date = COALESCE($5, next_billing_date)
+     WHERE id = $1 AND tenant_id = $2 RETURNING *`,
+    [id, tenantId, data.amountCents, data.status, data.nextBillingDate]
   );
   return rows[0] ?? null;
 }
 
 export async function deleteChildSubscription(id: string): Promise<boolean> {
-  const result = await query('DELETE FROM child_subscriptions WHERE id = $1 RETURNING id', [id]);
+  const tenantId = getTenantId();
+  const result = await query('DELETE FROM child_subscriptions WHERE id = $1 AND tenant_id = $2 RETURNING id', [id, tenantId]);
   return result.length > 0;
 }
 
@@ -708,7 +745,8 @@ export async function getChildBillingAccount(
 }
 
 export async function getParentBillingSummary(userId: string): Promise<ChildBillingAccount[]> {
-  const children = await query<{ id: string }>('SELECT id FROM children WHERE user_id = $1', [userId]);
+  const tenantId = getTenantId();
+  const children = await query<{ id: string }>('SELECT id FROM children WHERE user_id = $1 AND tenant_id = $2', [userId, tenantId]);
   const accounts: ChildBillingAccount[] = [];
   for (const c of children) {
     const acc = await buildChildAccount(c.id);
@@ -726,7 +764,8 @@ export async function getOutstandingOverview(filters: { from?: string; to?: stri
     invoiceCount: number;
   }>
 > {
-  const params: unknown[] = [];
+  const tenantId = getTenantId();
+  const params: unknown[] = [tenantId];
   const dateConditions: string[] = [];
   if (filters.from) {
     params.push(filters.from);
@@ -736,10 +775,10 @@ export async function getOutstandingOverview(filters: { from?: string; to?: stri
     params.push(filters.to);
     dateConditions.push(`AND i.created_at < ($${params.length}::date + INTERVAL '1 day')`);
   }
-  let childCondition = '';
+  let childCondition = 'WHERE c.tenant_id = $1';
   if (filters.childId) {
     params.push(filters.childId);
-    childCondition = `WHERE c.id = $${params.length}`;
+    childCondition += ` AND c.id = $${params.length}`;
   }
   const rows = await query<{
     child_id: string;
@@ -754,7 +793,7 @@ export async function getOutstandingOverview(filters: { from?: string; to?: stri
             COALESCE(MAX(i.currency), 'AED') AS currency,
             COUNT(i.id)::text AS invoice_count
      FROM children c
-     LEFT JOIN invoices i ON i.child_id = c.id AND i.status IN ('pending', 'overdue') ${dateConditions.join(' ')}
+     LEFT JOIN invoices i ON i.child_id = c.id AND i.tenant_id = $1 AND i.status IN ('pending', 'overdue') ${dateConditions.join(' ')}
      ${childCondition}
      GROUP BY c.id, c.first_name, c.last_name
      HAVING COALESCE(SUM(i.amount_cents), 0) > 0
@@ -785,11 +824,12 @@ export async function listSessionsBillingStatus(childId?: string): Promise<
     currency: string | null;
   }>
 > {
-  const params: unknown[] = [];
-  let extra = '';
+  const tenantId = getTenantId();
+  const params: unknown[] = [tenantId];
+  let extra = ' WHERE s.tenant_id = $1';
   if (childId) {
     params.push(childId);
-    extra = ` WHERE s.child_id = $${params.length}`;
+    extra += ` AND s.child_id = $${params.length}`;
   }
   return query(
     `SELECT s.id, s.child_id, c.first_name || ' ' || c.last_name AS child_name, s.session_date, s.duration_minutes,

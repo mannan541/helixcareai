@@ -21,16 +21,26 @@ import reportsRoutes from './modules/reports/reports.routes';
 import assessmentsRoutes from './modules/assessments/assessments.routes';
 import resourcesRoutes from './modules/resources/resources.routes';
 import billingRoutes from './modules/billing/billing.routes';
+import tenantsRoutes from './modules/tenants/tenants.routes';
+import superAdminRoutes from './modules/tenants/superAdmin.routes';
 
 const app = express();
 
-// Allow Flutter web, frontend/backend Vercel hosts, and localhost (including Swagger UI same-origin)
+const extraOrigins = (process.env.CORS_ORIGINS ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+// Allow Flutter web, frontend/backend Vercel hosts, custom SaaS domains, and localhost
 app.use(
   cors({
     origin: (origin, cb) => {
       const allowed =
         !origin ||
+        extraOrigins.includes(origin) ||
         /^https:\/\/(helixcareaifrontend|mobile|helixcareai|helixacareai)[\w.-]*\.vercel\.app$/i.test(origin) ||
+        /^https:\/\/[\w-]+\.helixcareai\.com$/i.test(origin) ||
+        /^https:\/\/helixcareai\.com$/i.test(origin) ||
         /^http:\/\/localhost(:\d+)?$/i.test(origin) ||
         /^http:\/\/127\.0\.0\.1(:\d+)?$/i.test(origin) ||
         /^http:\/\/\[::1\](:\d+)?$/i.test(origin);
@@ -42,6 +52,8 @@ app.use(
 app.use(express.json({ limit: '2mb' }));
 
 app.use('/api/auth', authRoutes);
+app.use('/api/tenants', tenantsRoutes);
+app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/children', childrenRoutes);
 app.use('/api/sessions', sessionsRoutes);

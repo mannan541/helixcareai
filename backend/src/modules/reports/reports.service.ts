@@ -1,4 +1,5 @@
 import { query } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
 import * as childrenService from '../children/children.service';
 
 export type ChildReport = {
@@ -97,6 +98,7 @@ export async function generateChildReport(
   if (!child) return null;
   if (!childrenService.canAccessChild(child.user_id, userId, role)) return null;
 
+  const tenantId = getTenantId();
   const sessionRows = await query<{
     id: string;
     session_date: string;
@@ -106,9 +108,9 @@ export async function generateChildReport(
   }>(
     `SELECT id, session_date, duration_minutes, notes_text, structured_metrics
      FROM sessions
-     WHERE child_id = $1 AND session_date >= $2::date AND session_date <= $3::date
+     WHERE child_id = $1 AND tenant_id = $2 AND session_date >= $3::date AND session_date <= $4::date
      ORDER BY session_date ASC`,
-    [childId, fromDate, toDate]
+    [childId, tenantId, fromDate, toDate]
   );
 
   const appointmentRows = await query<{
@@ -124,11 +126,11 @@ export async function generateChildReport(
      FROM appointments a
      LEFT JOIN users u ON a.therapist_id = u.id
      LEFT JOIN sessions s ON s.appointment_id = a.id
-     WHERE a.child_id = $1
-       AND a.appointment_date >= $2::date
-       AND a.appointment_date <= $3::date
+     WHERE a.child_id = $1 AND a.tenant_id = $2
+       AND a.appointment_date >= $3::date
+       AND a.appointment_date <= $4::date
      ORDER BY a.appointment_date ASC, a.start_time ASC`,
-    [childId, fromDate, toDate]
+    [childId, tenantId, fromDate, toDate]
   );
 
   const progressRows = await query<{
@@ -140,11 +142,11 @@ export async function generateChildReport(
   }>(
     `SELECT logged_at, communication_score, social_score, behavioral_score, cognitive_score
      FROM child_progress_logs
-     WHERE child_id = $1
-       AND logged_at::date >= $2::date
-       AND logged_at::date <= $3::date
+     WHERE child_id = $1 AND tenant_id = $2
+       AND logged_at::date >= $3::date
+       AND logged_at::date <= $4::date
      ORDER BY logged_at ASC`,
-    [childId, fromDate, toDate]
+    [childId, tenantId, fromDate, toDate]
   );
 
   const engagements: number[] = [];

@@ -1,21 +1,26 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
+import { DEFAULT_TENANT_ID, runWithTenantContext } from '../config/tenantContext';
 import * as authService from '../modules/auth/auth.service';
 
 export type JwtPayload = {
   userId: string;
   email: string;
   role: string;
+  tenantId?: string;
 };
 
 declare global {
   namespace Express {
     interface Request {
-      user?: JwtPayload;
+      user?: JwtPayload & { tenantId: string };
+      tenantId?: string;
     }
   }
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function authMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
@@ -26,13 +31,34 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
   const token = authHeader.slice(7);
   try {
     const decoded = jwt.verify(token, env.JWT_SECRET) as JwtPayload;
-    const canAccess = await authService.userCanAccess(decoded.userId);
-    if (!canAccess) {
+    const access = await authService.getUserAccessContext(decoded.userId);
+    if (!access) {
       res.status(401).json({ error: 'Account is disabled or deleted. You have been logged out.' });
       return;
     }
-    req.user = decoded;
-    next();
+    if (access.role !== 'super_admin' && (access.tenantStatus === 'suspended' || access.tenantStatus === 'cancelled')) {
+      res.status(403).json({ error: 'Your clinic account is currently suspended. Please contact support.' });
+      return;
+    }
+
+    // Super admin may optionally target a specific tenant via X-Tenant-Id header
+    let effectiveTenantId = access.tenantId || decoded.tenantId || DEFAULT_TENANT_ID;
+    const headerTenant = req.headers['x-tenant-id'];
+    if (access.role === 'super_admin' && typeof headerTenant === 'string' && UUID_RE.test(headerTenant.trim())) {
+      effectiveTenantId = headerTenant.trim();
+    }
+
+    req.user = {
+      ...decoded,
+      role: access.role,
+      tenantId: effectiveTenantId,
+    };
+    req.tenantId = effectiveTenantId;
+
+    runWithTenantContext(
+      { tenantId: effectiveTenantId, userId: decoded.userId, role: access.role },
+      () => next()
+    );
   } catch {
     res.status(401).json({ error: 'Invalid or expired token' });
   }
@@ -43,7 +69,11 @@ export function optionalAuth(req: Request, _res: Response, next: NextFunction): 
   if (authHeader?.startsWith('Bearer ')) {
     try {
       const decoded = jwt.verify(authHeader.slice(7), env.JWT_SECRET) as JwtPayload;
-      req.user = decoded;
+      const tenantId = decoded.tenantId || DEFAULT_TENANT_ID;
+      req.user = { ...decoded, tenantId };
+      req.tenantId = tenantId;
+      runWithTenantContext({ tenantId, userId: decoded.userId, role: decoded.role }, () => next());
+      return;
     } catch {
       // ignore
     }

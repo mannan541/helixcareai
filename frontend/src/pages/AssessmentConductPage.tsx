@@ -117,7 +117,7 @@ function YesNo({ value, onChange, questionId }: { value: string; onChange: (v: s
 }
 
 export default function AssessmentConductPage() {
-  const { typeId } = useParams<{ typeId: string }>();
+  const { templateId: typeId } = useParams<{ templateId: string }>();
   const [searchParams] = useSearchParams();
   const presetChildId = searchParams.get('childId');
   const navigate = useNavigate();

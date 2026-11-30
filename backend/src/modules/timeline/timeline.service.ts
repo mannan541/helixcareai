@@ -1,4 +1,5 @@
 import { query } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
 import {
   CORE_SESSION_METRICS,
   extractSessionMetrics,
@@ -115,7 +116,8 @@ export async function getChildTimeline(
   const offset = Math.max(options.offset ?? 0, 0);
   const typeFilter = options.types?.length ? new Set(options.types) : new Set(ALL_TYPES);
 
-  const dateParams: unknown[] = [childId];
+  const tenantId = getTenantId();
+  const dateParams: unknown[] = [childId, tenantId];
   let dateClause = '';
   if (options.from) {
     dateParams.push(options.from);
@@ -141,12 +143,12 @@ export async function getChildTimeline(
      FROM appointments a
      LEFT JOIN users u ON a.therapist_id = u.id
      LEFT JOIN sessions s ON s.appointment_id = a.id
-     WHERE a.child_id = $1${dateClause}
+     WHERE a.child_id = $1 AND a.tenant_id = $2${dateClause}
      ORDER BY a.appointment_date DESC, a.start_time DESC`,
     dateParams
   );
 
-  const sessionDateParams: unknown[] = [childId];
+  const sessionDateParams: unknown[] = [childId, tenantId];
   let sessionDateClause = '';
   if (options.from) {
     sessionDateParams.push(options.from);
@@ -171,12 +173,12 @@ export async function getChildTimeline(
             s.created_at, u.full_name AS therapist_name, s.appointment_id
      FROM sessions s
      LEFT JOIN users u ON s.therapist_id = u.id
-     WHERE s.child_id = $1${sessionDateClause}
+     WHERE s.child_id = $1 AND s.tenant_id = $2${sessionDateClause}
      ORDER BY s.session_date DESC, s.created_at DESC`,
     sessionDateParams
   );
 
-  const commentParams: unknown[] = [childId];
+  const commentParams: unknown[] = [childId, tenantId];
   let commentDateClause = '';
   if (options.from) {
     commentParams.push(options.from);
@@ -202,12 +204,12 @@ export async function getChildTimeline(
      FROM session_comments c
      JOIN sessions s ON c.session_id = s.id
      JOIN users u ON c.user_id = u.id
-     WHERE s.child_id = $1${commentDateClause}
+     WHERE s.child_id = $1 AND c.tenant_id = $2${commentDateClause}
      ORDER BY c.created_at DESC`,
     commentParams
   );
 
-  const progressParams: unknown[] = [childId];
+  const progressParams: unknown[] = [childId, tenantId];
   let progressDateClause = '';
   if (options.from) {
     progressParams.push(options.from);
@@ -229,9 +231,9 @@ export async function getChildTimeline(
     `SELECT a.id, a.assessment_type, a.assessed_at, a.interpretation, a.respondent, u.full_name AS assessor_name
      FROM child_assessments a
      LEFT JOIN users u ON a.assessor_id = u.id
-     WHERE a.child_id = $1
+     WHERE a.child_id = $1 AND a.tenant_id = $2
      ORDER BY a.assessed_at DESC`,
-    [childId]
+    [childId, tenantId]
   ).catch(() => [] as Array<{
     id: string;
     assessment_type: string;
@@ -252,7 +254,7 @@ export async function getChildTimeline(
   }>(
     `SELECT id, logged_at, communication_score, social_score, behavioral_score, cognitive_score, notes
      FROM child_progress_logs
-     WHERE child_id = $1${progressDateClause}
+     WHERE child_id = $1 AND tenant_id = $2${progressDateClause}
      ORDER BY logged_at DESC`,
     progressParams
   );

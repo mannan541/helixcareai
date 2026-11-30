@@ -1,7 +1,64 @@
-export type Role = 'admin' | 'therapist' | 'parent';
+export type Role = 'super_admin' | 'admin' | 'therapist' | 'parent';
+
+export type TenantSummary = {
+  id: string;
+  name: string;
+  slug: string;
+  status: 'trial' | 'active' | 'past_due' | 'suspended' | 'cancelled';
+  currency: string;
+  timezone: string;
+  logoUrl?: string | null;
+  primaryColor?: string | null;
+  planSlug?: string | null;
+  planName?: string | null;
+};
+
+export type SaasPlan = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  priceMonthlyCents: number;
+  priceYearlyCents: number;
+  currency: string;
+  maxChildren: number | null;
+  maxTherapists: number | null;
+  maxAiQueriesPerMonth: number | null;
+  maxStorageMb: number | null;
+  features: Record<string, unknown>;
+};
+
+export type TenantDetail = TenantSummary & {
+  trialEndsAt: string | null;
+  subscriptionStatus: string;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  settings: Record<string, unknown>;
+  createdAt: string;
+  plan: {
+    id: string;
+    slug: string | null;
+    name: string | null;
+    priceMonthlyCents: number | null;
+    maxChildren: number | null;
+    maxTherapists: number | null;
+    maxAiQueriesPerMonth: number | null;
+    maxStorageMb: number | null;
+    features: Record<string, unknown>;
+  } | null;
+  usage: {
+    periodMonth: string;
+    childrenCount: number;
+    therapistsCount: number;
+    parentsCount: number;
+    sessionsCount: number;
+    aiQueriesThisMonth: number;
+  };
+};
 
 export type User = {
   id: string;
+  tenantId?: string;
   email: string;
   fullName: string;
   role: Role;

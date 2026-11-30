@@ -1,4 +1,5 @@
 import { query, queryOne } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
 
 export type AppointmentRow = {
     id: string;
@@ -32,11 +33,13 @@ export async function create(data: {
     status?: 'pending' | 'approved';
     createdBy: string;
 }): Promise<AppointmentRow> {
+    const tenantId = getTenantId();
     const rows = await query<AppointmentRow>(
-        `INSERT INTO appointments (child_id, therapist_id, appointment_date, start_time, end_time, status, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+        `INSERT INTO appointments (tenant_id, child_id, therapist_id, appointment_date, start_time, end_time, status, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
         [
+            tenantId,
             data.childId,
             data.therapistId,
             data.appointmentDate,
@@ -56,8 +59,9 @@ export async function list(filters: {
     parentId?: string;
     status?: string;
 }): Promise<AppointmentWithUserRow[]> {
-    const params: unknown[] = [];
-    const whereClauses: string[] = [];
+    const tenantId = getTenantId();
+    const params: unknown[] = [tenantId];
+    const whereClauses: string[] = ['a.tenant_id = $1'];
 
     let sql = `
     SELECT a.*, 
@@ -93,10 +97,7 @@ export async function list(filters: {
         whereClauses.push(`c.user_id = $${params.length}`);
     }
 
-    if (whereClauses.length > 0) {
-        sql += ` WHERE ` + whereClauses.join(' AND ');
-    }
-
+    sql += ` WHERE ` + whereClauses.join(' AND ');
     sql += ` ORDER BY a.appointment_date ASC, a.start_time ASC`;
 
     return query<AppointmentWithUserRow>(sql, params);
@@ -107,23 +108,24 @@ export async function updateStatus(
     status: 'approved' | 'completed' | 'cancelled',
     adminId: string
 ): Promise<AppointmentRow | null> {
+    const tenantId = getTenantId();
     try {
         let rows: AppointmentRow[];
         if (status === 'approved') {
             rows = await query<AppointmentRow>(
                 `UPDATE appointments 
              SET status = $1, approved_by = $2, updated_at = NOW()
-             WHERE id = $3
+             WHERE id = $3 AND tenant_id = $4
              RETURNING *`,
-                [status, adminId, id]
+                [status, adminId, id, tenantId]
             );
         } else {
             rows = await query<AppointmentRow>(
                 `UPDATE appointments 
              SET status = $1, updated_at = NOW()
-             WHERE id = $2
+             WHERE id = $2 AND tenant_id = $3
              RETURNING *`,
-                [status, id]
+                [status, id, tenantId]
             );
         }
         return rows[0] ?? null;
@@ -134,13 +136,15 @@ export async function updateStatus(
 }
 
 export async function findById(id: string): Promise<AppointmentRow | null> {
+    const tenantId = getTenantId();
     return queryOne<AppointmentRow>(
-        'SELECT * FROM appointments WHERE id = $1',
-        [id]
+        'SELECT * FROM appointments WHERE id = $1 AND tenant_id = $2',
+        [id, tenantId]
     );
 }
 
 export async function getBookedSlots(therapistId: string, date: string): Promise<{ id: string; start_time: string; end_time: string; appointment_date: string; status: string; child_name?: string; therapist_name?: string }[]> {
+    const tenantId = getTenantId();
     return query<{ id: string; start_time: string; end_time: string; appointment_date: string; status: string; child_name: string; therapist_name: string }>(
         `SELECT a.id, a.start_time, a.end_time, a.appointment_date, a.status, 
                 (c.first_name || ' ' || c.last_name) as child_name,
@@ -148,8 +152,8 @@ export async function getBookedSlots(therapistId: string, date: string): Promise
          FROM appointments a
          JOIN children c ON a.child_id = c.id
          JOIN users u ON a.therapist_id = u.id
-         WHERE a.therapist_id = $1 AND a.appointment_date = $2 AND a.status IN ('pending', 'approved', 'completed')`,
-        [therapistId, date]
+         WHERE a.tenant_id = $1 AND a.therapist_id = $2 AND a.appointment_date = $3 AND a.status IN ('pending', 'approved', 'completed')`,
+        [tenantId, therapistId, date]
     );
 }
 
@@ -159,7 +163,8 @@ export async function count(filters: {
     childId?: string;
     parentId?: string;
 } = {}): Promise<number> {
-    const params: unknown[] = [];
+    const tenantId = getTenantId();
+    const params: unknown[] = [tenantId];
     let sql = `
     SELECT COUNT(*)::int as count
     FROM appointments a
@@ -169,7 +174,7 @@ export async function count(filters: {
         sql += ` JOIN children c ON a.child_id = c.id `;
     }
 
-    sql += ` WHERE 1=1 `;
+    sql += ` WHERE a.tenant_id = $1 `;
 
     if (filters.status) {
         if (Array.isArray(filters.status)) {
@@ -198,11 +203,10 @@ export async function count(filters: {
 }
 
 export async function remove(id: string): Promise<boolean> {
-    console.log('[appointmentsService.remove] executing DELETE for id:', id);
+    const tenantId = getTenantId();
     const result = await query(
-        'DELETE FROM appointments WHERE id = $1 RETURNING id',
-        [id]
+        'DELETE FROM appointments WHERE id = $1 AND tenant_id = $2 RETURNING id',
+        [id, tenantId]
     );
-    console.log('[appointmentsService.remove] rows deleted:', result.length);
     return result.length > 0;
 }

@@ -2,12 +2,14 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { query, queryOne } from '../../config/database';
 import { env } from '../../config/env';
+import { getTenantId } from '../../config/tenantContext';
 import { JwtPayload } from '../../middleware/auth';
 
 const SALT_ROUNDS = 12;
 
 export type UserRow = {
   id: string;
+  tenant_id: string;
   email: string;
   password_hash: string;
   full_name: string;
@@ -32,7 +34,7 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
 /** Find user by email for login; returns user even if deleted/disabled so we can return the right error. */
 export async function findUserByEmail(email: string): Promise<UserRow | null> {
   return queryOne<UserRow>(
-    `SELECT id, email, password_hash, full_name, role, title, approved_at, deleted_at, disabled_at, is_active,
+    `SELECT id, tenant_id, email, password_hash, full_name, role, title, approved_at, deleted_at, disabled_at, is_active,
      COALESCE(mobile_number, NULL) AS mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents
      FROM users WHERE email = $1`,
     [email.toLowerCase().trim()]
@@ -48,12 +50,45 @@ export async function userCanAccess(userId: string): Promise<boolean> {
   return row != null;
 }
 
-export async function findUserById(id: string): Promise<Omit<UserRow, 'password_hash'> | null> {
+/** Returns active user's tenant & role context for auth middleware, or null if deleted/disabled. */
+export async function getUserAccessContext(userId: string): Promise<{
+  userId: string;
+  tenantId: string;
+  role: string;
+  tenantStatus: string;
+} | null> {
+  const row = await queryOne<{
+    id: string;
+    tenant_id: string;
+    role: string;
+    tenant_status: string | null;
+  }>(
+    `SELECT u.id, u.tenant_id, u.role, t.status AS tenant_status
+     FROM users u
+     LEFT JOIN tenants t ON t.id = u.tenant_id
+     WHERE u.id = $1 AND u.deleted_at IS NULL AND u.disabled_at IS NULL`,
+    [userId]
+  );
+  if (!row) return null;
+  return {
+    userId: row.id,
+    tenantId: row.tenant_id,
+    role: row.role,
+    tenantStatus: row.tenant_status ?? 'active',
+  };
+}
+
+export async function findUserById(id: string, scopedToTenant: boolean = true): Promise<Omit<UserRow, 'password_hash'> | null> {
+  const tenantId = getTenantId();
   const row = await queryOne<UserRow>(
-    `SELECT id, email, password_hash, full_name, role, title, approved_at, deleted_at, disabled_at,
-     mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents
-     FROM users WHERE id = $1 AND deleted_at IS NULL`,
-    [id]
+    scopedToTenant
+      ? `SELECT id, tenant_id, email, password_hash, full_name, role, title, approved_at, deleted_at, disabled_at, is_active,
+         mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents
+         FROM users WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`
+      : `SELECT id, tenant_id, email, password_hash, full_name, role, title, approved_at, deleted_at, disabled_at, is_active,
+         mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents
+         FROM users WHERE id = $1 AND deleted_at IS NULL`,
+    scopedToTenant ? [id, tenantId] : [id]
   );
   if (!row) return null;
   const { password_hash: _, ...user } = row;
@@ -62,11 +97,12 @@ export async function findUserById(id: string): Promise<Omit<UserRow, 'password_
 
 /** Find user by id including soft-deleted/disabled (for admin restore). */
 export async function findUserByIdIncludingDeleted(id: string): Promise<Omit<UserRow, 'password_hash'> | null> {
+  const tenantId = getTenantId();
   const row = await queryOne<UserRow>(
-    `SELECT id, email, password_hash, full_name, role, title, approved_at, deleted_at, disabled_at,
+    `SELECT id, tenant_id, email, password_hash, full_name, role, title, approved_at, deleted_at, disabled_at, is_active,
      mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents
-     FROM users WHERE id = $1`,
-    [id]
+     FROM users WHERE id = $1 AND tenant_id = $2`,
+    [id, tenantId]
   );
   if (!row) return null;
   const { password_hash: _, ...user } = row;
@@ -109,10 +145,11 @@ export async function findUsers(opts: {
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
 }): Promise<{ users: UserListItem[]; total: number }> {
+  const tenantId = getTenantId();
   const { role, limit, offset, search, approved, sortBy, sortOrder } = opts;
-  const conditions: string[] = [];
-  const params: unknown[] = [];
-  let i = 1;
+  const conditions: string[] = ['tenant_id = $1', "role <> 'super_admin'"];
+  const params: unknown[] = [tenantId];
+  let i = 2;
   if (role) {
     conditions.push(`role = $${i++}`);
     params.push(role);
@@ -149,10 +186,11 @@ export async function findUsersArchived(opts: {
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
 }): Promise<{ users: UserListItem[]; total: number }> {
+  const tenantId = getTenantId();
   const { role, limit, offset, search, sortBy, sortOrder } = opts;
-  const conditions: string[] = ['(deleted_at IS NOT NULL OR disabled_at IS NOT NULL)'];
-  const params: unknown[] = [];
-  let i = 1;
+  const conditions: string[] = ['tenant_id = $1', "role <> 'super_admin'", '(deleted_at IS NOT NULL OR disabled_at IS NOT NULL)'];
+  const params: unknown[] = [tenantId];
+  let i = 2;
   if (role) {
     conditions.push(`role = $${i++}`);
     params.push(role);
@@ -185,53 +223,57 @@ export async function createUser(
   title?: string | null,
   approved: boolean = false,
   mobileNumber?: string | null,
-  showMobileToParents?: boolean
-): Promise<{ id: string; email: string; full_name: string; role: string; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean }> {
+  showMobileToParents?: boolean,
+  tenantId: string = getTenantId()
+): Promise<{ id: string; tenant_id: string; email: string; full_name: string; role: string; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean }> {
   const emailNorm = email.toLowerCase().trim();
   const hash = await hashPassword(password);
   const approvedAt = approved ? new Date() : null;
   const show = showMobileToParents === true;
-  const rows = await query<{ id: string; email: string; full_name: string; role: string; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean }>(
-    `INSERT INTO users (email, password_hash, full_name, role, title, approved_at, mobile_number, show_mobile_to_parents)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-     RETURNING id, email, full_name, role, title, mobile_number, show_mobile_to_parents`,
-    [emailNorm, hash, fullName.trim(), role, title ?? null, approvedAt, (mobileNumber ?? '').trim() || null, show]
+  const rows = await query<{ id: string; tenant_id: string; email: string; full_name: string; role: string; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean }>(
+    `INSERT INTO users (tenant_id, email, password_hash, full_name, role, title, approved_at, mobile_number, show_mobile_to_parents)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     RETURNING id, tenant_id, email, full_name, role, title, mobile_number, show_mobile_to_parents`,
+    [tenantId, emailNorm, hash, fullName.trim(), role, title ?? null, approvedAt, (mobileNumber ?? '').trim() || null, show]
   );
   return rows[0];
 }
 
 /** Set user as approved so they can sign in. Returns true if updated. */
 export async function approveUser(id: string): Promise<boolean> {
+  const tenantId = getTenantId();
   const result = await query(
-    'UPDATE users SET approved_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL AND approved_at IS NULL RETURNING id',
-    [id]
+    'UPDATE users SET approved_at = NOW(), updated_at = NOW() WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL AND approved_at IS NULL RETURNING id',
+    [id, tenantId]
   );
   return result.length > 0;
 }
 
-/** Get IDs of all approved admin users (e.g. for broadcasting notifications). Excludes disabled/deleted. */
-export async function getAdminUserIds(): Promise<string[]> {
+/** Get IDs of all approved admin users in the current tenant (e.g. for broadcasting notifications). Excludes disabled/deleted. */
+export async function getAdminUserIds(tenantId: string = getTenantId()): Promise<string[]> {
   const rows = await query<{ id: string }>(
-    "SELECT id FROM users WHERE role = 'admin' AND deleted_at IS NULL AND disabled_at IS NULL AND approved_at IS NOT NULL",
-    []
+    "SELECT id FROM users WHERE tenant_id = $1 AND role = 'admin' AND deleted_at IS NULL AND disabled_at IS NULL AND approved_at IS NOT NULL",
+    [tenantId]
   );
   return rows.map((r) => r.id);
 }
 
 /** Disable user (they cannot login; existing token will be rejected on next request). Returns true if updated. */
 export async function disableUser(id: string): Promise<boolean> {
+  const tenantId = getTenantId();
   const result = await query(
-    'UPDATE users SET disabled_at = NOW(), is_active = false, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL AND disabled_at IS NULL RETURNING id',
-    [id]
+    'UPDATE users SET disabled_at = NOW(), is_active = false, updated_at = NOW() WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL AND disabled_at IS NULL RETURNING id',
+    [id, tenantId]
   );
   return result.length > 0;
 }
 
 /** Re-enable a disabled user. Returns true if updated. */
 export async function enableUser(id: string): Promise<boolean> {
+  const tenantId = getTenantId();
   const result = await query(
-    'UPDATE users SET disabled_at = NULL, is_active = true, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL AND disabled_at IS NOT NULL RETURNING id',
-    [id]
+    'UPDATE users SET disabled_at = NULL, is_active = true, updated_at = NOW() WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL AND disabled_at IS NOT NULL RETURNING id',
+    [id, tenantId]
   );
   return result.length > 0;
 }
@@ -250,9 +292,10 @@ export async function reactivateUserForSignup(id: string): Promise<boolean> {
 
 /** Soft-delete user (set deleted_at; they cannot login; existing token rejected). Children/therapy data remain. Returns true if updated. */
 export async function deleteUser(id: string, deletedByUserId: string): Promise<boolean> {
+  const tenantId = getTenantId();
   const result = await query(
-    'UPDATE users SET deleted_at = NOW(), deleted_by = $1, is_active = false, updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL RETURNING id',
-    [deletedByUserId, id]
+    'UPDATE users SET deleted_at = NOW(), deleted_by = $1, is_active = false, updated_at = NOW() WHERE id = $2 AND tenant_id = $3 AND deleted_at IS NULL RETURNING id',
+    [deletedByUserId, id, tenantId]
   );
   return result.length > 0;
 }

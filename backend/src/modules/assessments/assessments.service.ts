@@ -1,4 +1,5 @@
 import { query, queryOne } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
 import * as childrenService from '../children/children.service';
 import { ASSESSMENT_TEMPLATES, getTemplate, isValidAssessmentType } from './assessmentTemplates';
 import { scoreAssessment } from './scoring';
@@ -58,12 +59,13 @@ export async function listByChild(
   if (!child) return null;
   if (!childrenService.canAccessChild(child.user_id, userId, role)) return null;
 
+  const tenantId = getTenantId();
   return query<AssessmentRow & { custom_template_name: string | null }>(
     `SELECT a.*, cat.name AS custom_template_name
      FROM child_assessments a
      LEFT JOIN custom_assessment_templates cat ON cat.id = a.custom_template_id
-     WHERE a.child_id = $1 ORDER BY a.assessed_at DESC, a.created_at DESC`,
-    [childId]
+     WHERE a.child_id = $1 AND a.tenant_id = $2 ORDER BY a.assessed_at DESC, a.created_at DESC`,
+    [childId, tenantId]
   );
 }
 
@@ -72,10 +74,11 @@ export async function listRecent(
   role: string,
   filters: { limit?: number; from?: string; to?: string; type?: string; customTemplateId?: string; q?: string } = {}
 ): Promise<AssessmentWithMeta[]> {
-  if (role !== 'admin' && role !== 'therapist') return [];
+  if (role !== 'admin' && role !== 'super_admin' && role !== 'therapist') return [];
 
-  const conditions: string[] = [];
-  const params: unknown[] = [];
+  const tenantId = getTenantId();
+  const conditions: string[] = ['a.tenant_id = $1'];
+  const params: unknown[] = [tenantId];
 
   if (role === 'therapist') {
     params.push(userId);
@@ -126,6 +129,7 @@ export async function listRecent(
 }
 
 export async function findById(id: string): Promise<AssessmentWithMeta | null> {
+  const tenantId = getTenantId();
   const rows = await query<AssessmentWithMeta>(
     `SELECT a.*, c.first_name AS child_first_name, c.last_name AS child_last_name,
             c.child_code, c.date_of_birth AS child_dob, u.full_name AS assessor_name,
@@ -134,8 +138,8 @@ export async function findById(id: string): Promise<AssessmentWithMeta | null> {
      JOIN children c ON a.child_id = c.id
      LEFT JOIN users u ON a.assessor_id = u.id
      LEFT JOIN custom_assessment_templates cat ON cat.id = a.custom_template_id
-     WHERE a.id = $1`,
-    [id]
+     WHERE a.id = $1 AND a.tenant_id = $2`,
+    [id, tenantId]
   );
   return rows[0] ?? null;
 }
@@ -145,7 +149,7 @@ export async function canAccessAssessment(
   userId: string,
   role: string
 ): Promise<boolean> {
-  if (role === 'admin') return true;
+  if (role === 'admin' || role === 'super_admin') return true;
   const child = await childrenService.findById(assessment.child_id);
   if (!child) return false;
   return childrenService.canAccessChild(child.user_id, userId, role);
@@ -164,7 +168,7 @@ export async function create(
     notes?: string;
   }
 ): Promise<AssessmentRow | null> {
-  if (role !== 'admin' && role !== 'therapist') return null;
+  if (role !== 'admin' && role !== 'super_admin' && role !== 'therapist') return null;
 
   let customTemplateId: string | null = null;
   let interpretation: string;
@@ -192,12 +196,14 @@ export async function create(
   if (!child) return null;
   if (!childrenService.canAccessChild(child.user_id, userId, role)) return null;
 
+  const tenantId = getTenantId();
   const rows = await query<AssessmentRow>(
     `INSERT INTO child_assessments
-       (child_id, assessment_type, custom_template_id, assessed_at, assessor_id, respondent, responses, scores, interpretation, notes)
-     VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10)
+       (tenant_id, child_id, assessment_type, custom_template_id, assessed_at, assessor_id, respondent, responses, scores, interpretation, notes)
+     VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, $10, $11)
      RETURNING *`,
     [
+      tenantId,
       data.childId,
       data.assessmentType,
       customTemplateId,
@@ -214,9 +220,10 @@ export async function create(
 }
 
 export async function remove(id: string, userId: string, role: string): Promise<boolean> {
-  if (role !== 'admin') return false;
-  const row = await queryOne<AssessmentRow>('SELECT * FROM child_assessments WHERE id = $1', [id]);
+  if (role !== 'admin' && role !== 'super_admin') return false;
+  const tenantId = getTenantId();
+  const row = await queryOne<AssessmentRow>('SELECT * FROM child_assessments WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
   if (!row) return false;
-  const result = await query('DELETE FROM child_assessments WHERE id = $1 RETURNING id', [id]);
+  const result = await query('DELETE FROM child_assessments WHERE id = $1 AND tenant_id = $2 RETURNING id', [id, tenantId]);
   return result.length > 0;
 }

@@ -15,6 +15,7 @@ router.post(
     body('fullName').trim().notEmpty(),
     // Admin accounts cannot be self-registered — only created by an existing admin (see admin.routes.ts).
     body('role').isIn(['therapist', 'parent']),
+    body('clinicSlug').optional().trim().isLength({ min: 1, max: 100 }),
   ]),
   asyncHandler(authController.register)
 );
