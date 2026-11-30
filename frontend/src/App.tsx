@@ -36,6 +36,9 @@ import ParentBillingPage from './pages/ParentBillingPage';
 import InvoiceDetailPage from './pages/InvoiceDetailPage';
 import UsersListPage from './pages/UsersListPage';
 import UserFormPage from './pages/UserFormPage';
+import ClinicSignupPage from './pages/ClinicSignupPage';
+import ClinicSettingsPage from './pages/ClinicSettingsPage';
+import SuperAdminPage from './pages/SuperAdminPage';
 // Marketing
 import MarketingLayout from './components/marketing/MarketingLayout';
 import HomePage from './pages/marketing/HomePage';
@@ -82,7 +85,10 @@ export default function App() {
           </Route>
           <Route path="/login" element={<PublicOnly><LoginPage /></PublicOnly>} />
           <Route path="/register" element={<PublicOnly><RegisterPage /></PublicOnly>} />
+          <Route path="/signup-clinic" element={<PublicOnly><ClinicSignupPage /></PublicOnly>} />
           <Route element={<Protected><Layout /></Protected>}>
+            <Route path="/super-admin" element={<SuperAdminPage />} />
+            <Route path="/admin/clinic-settings" element={<ClinicSettingsPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/profile" element={<EditProfilePage />} />

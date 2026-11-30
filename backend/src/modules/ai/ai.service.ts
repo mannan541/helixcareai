@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
-import { query, queryOne } from '../../config/database';
+import { query } from '../../config/database';
 import { env } from '../../config/env';
+import { getTenantId } from '../../config/tenantContext';
 
 const openai = env.OPENAI_API_KEY ? new OpenAI({ apiKey: env.OPENAI_API_KEY }) : null;
 
@@ -25,12 +26,13 @@ export async function createEmbeddingForSession(
   childId: string,
   notesText: string
 ): Promise<void> {
+  const tenantId = getTenantId();
   const embedding = await embedText(notesText);
   const vectorStr = `[${embedding.join(',')}]`;
   await query(
-    `INSERT INTO embeddings (child_id, session_id, content, embedding)
-     VALUES ($1, $2, $3, $4)`,
-    [childId, sessionId, notesText, vectorStr]
+    `INSERT INTO embeddings (tenant_id, child_id, session_id, content, embedding)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [tenantId, childId, sessionId, notesText, vectorStr]
   );
 }
 
@@ -39,13 +41,14 @@ export async function getSimilarEmbeddings(
   questionEmbedding: number[],
   limit: number = 5
 ): Promise<{ content: string }[]> {
+  const tenantId = getTenantId();
   const vectorStr = `[${questionEmbedding.join(',')}]`;
   const rows = await query<{ content: string }>(
     `SELECT content FROM embeddings
-     WHERE child_id = $1
-     ORDER BY embedding <=> $2::vector
-     LIMIT $3`,
-    [childId, vectorStr, limit]
+     WHERE tenant_id = $1 AND child_id = $2
+     ORDER BY embedding <=> $3::vector
+     LIMIT $4`,
+    [tenantId, childId, vectorStr, limit]
   );
   return rows;
 }

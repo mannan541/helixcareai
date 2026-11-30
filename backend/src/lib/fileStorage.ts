@@ -1,4 +1,5 @@
 import { del, put } from '@vercel/blob';
+import { getTenantId } from '../config/tenantContext';
 
 const BLOB_HOST = 'blob.vercel-storage.com';
 
@@ -28,7 +29,8 @@ export async function uploadResourceFile(
     );
   }
 
-  const pathname = `resources/${Date.now()}-${sanitizeFileName(fileName)}`;
+  const tenantId = getTenantId();
+  const pathname = `tenants/${tenantId}/resources/${Date.now()}-${sanitizeFileName(fileName)}`;
   const blob = await put(pathname, buffer, {
     access: 'public',
     contentType: mimeType || 'application/octet-stream',

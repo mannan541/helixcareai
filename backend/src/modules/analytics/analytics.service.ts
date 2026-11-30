@@ -1,4 +1,5 @@
 import { query, queryOne } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
 import * as childrenService from '../children/children.service';
 import { CORE_SESSION_METRICS, metricNum } from '../../shared/sessionMetrics';
 
@@ -17,10 +18,11 @@ export async function getSessionMetricsForChild(
   const child = await childrenService.findById(childId);
   if (!child) return [];
   if (!childrenService.canAccessChild(child.user_id, userId, role)) return [];
+  const tenantId = getTenantId();
   return query<SessionMetricRow>(
     `SELECT id, session_date, duration_minutes, structured_metrics
-     FROM sessions WHERE child_id = $1 ORDER BY session_date ASC`,
-    [childId]
+     FROM sessions WHERE child_id = $1 AND tenant_id = $2 ORDER BY session_date ASC`,
+    [childId, tenantId]
   );
 }
 
@@ -50,15 +52,17 @@ function isGoalQualifyingSession(structuredMetrics: Record<string, unknown>): bo
 type TherapistUserRow = { id: string; full_name: string; title: string | null };
 
 async function listTherapistUsers(therapistId?: string): Promise<TherapistUserRow[]> {
+  const tenantId = getTenantId();
   if (therapistId) {
     const row = await queryOne<TherapistUserRow>(
-      `SELECT id, full_name, title FROM users WHERE id = $1 AND role = 'therapist' AND deleted_at IS NULL`,
-      [therapistId]
+      `SELECT id, full_name, title FROM users WHERE id = $1 AND tenant_id = $2 AND role = 'therapist' AND deleted_at IS NULL`,
+      [therapistId, tenantId]
     );
     return row ? [row] : [];
   }
   return query<TherapistUserRow>(
-    `SELECT id, full_name, title FROM users WHERE role = 'therapist' AND deleted_at IS NULL ORDER BY full_name`
+    `SELECT id, full_name, title FROM users WHERE tenant_id = $1 AND role = 'therapist' AND deleted_at IS NULL ORDER BY full_name`,
+    [tenantId]
   );
 }
 
@@ -67,8 +71,9 @@ type AppointmentStats = { pending: number; approved: number; completed: number; 
 async function getAppointmentStatsByTherapist(
   filters: DateRangeFilter & { therapistId?: string }
 ): Promise<Map<string, AppointmentStats>> {
-  const params: unknown[] = [];
-  const conditions: string[] = [];
+  const tenantId = getTenantId();
+  const params: unknown[] = [tenantId];
+  const conditions: string[] = ['tenant_id = $1'];
   if (filters.from) {
     params.push(filters.from);
     conditions.push(`appointment_date >= $${params.length}`);
@@ -81,7 +86,7 @@ async function getAppointmentStatsByTherapist(
     params.push(filters.therapistId);
     conditions.push(`therapist_id = $${params.length}`);
   }
-  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const where = `WHERE ${conditions.join(' AND ')}`;
   const rows = await query<{
     therapist_id: string;
     pending: string;
@@ -124,8 +129,9 @@ type SessionStats = {
 async function getSessionStatsByTherapist(
   filters: DateRangeFilter & { therapistId?: string }
 ): Promise<Map<string, SessionStats>> {
-  const params: unknown[] = [];
-  const conditions: string[] = ['therapist_id IS NOT NULL'];
+  const tenantId = getTenantId();
+  const params: unknown[] = [tenantId];
+  const conditions: string[] = ['tenant_id = $1', 'therapist_id IS NOT NULL'];
   if (filters.from) {
     params.push(filters.from);
     conditions.push(`session_date >= $${params.length}`);
@@ -166,20 +172,21 @@ async function getSessionStatsByTherapist(
 
 /** Children linked to each therapist via either assigned_therapist_id or the child_therapists join table. */
 async function getChildrenByTherapist(therapistId?: string): Promise<Map<string, Set<string>>> {
-  const params: unknown[] = [];
+  const tenantId = getTenantId();
+  const params: unknown[] = [tenantId];
   let cond = '';
   if (therapistId) {
     params.push(therapistId);
-    cond = `WHERE therapist_id = $1`;
+    cond = `WHERE therapist_id = $2`;
   }
   const rows = await query<{ therapist_id: string; child_id: string }>(
     `SELECT therapist_id, child_id FROM (
        SELECT assigned_therapist_id AS therapist_id, id AS child_id
-       FROM children WHERE assigned_therapist_id IS NOT NULL AND deleted_at IS NULL
+       FROM children WHERE tenant_id = $1 AND assigned_therapist_id IS NOT NULL AND deleted_at IS NULL
        UNION
        SELECT ct.therapist_id, ct.child_id
        FROM child_therapists ct JOIN children c ON c.id = ct.child_id
-       WHERE c.deleted_at IS NULL
+       WHERE c.tenant_id = $1 AND c.deleted_at IS NULL
      ) u
      ${cond}`,
     params
@@ -199,17 +206,19 @@ async function getGoalsUpdatedByTherapist(
   lookbackDays = GOAL_UPDATE_LOOKBACK_DAYS_DEFAULT
 ): Promise<Map<string, GoalsStats>> {
   const childrenMap = await getChildrenByTherapist(therapistId);
-  const params: unknown[] = [lookbackDays];
+  const tenantId = getTenantId();
+  const params: unknown[] = [tenantId, lookbackDays];
   let cond = '';
   if (therapistId) {
     params.push(therapistId);
-    cond = `AND therapist_id = $2`;
+    cond = `AND therapist_id = $3`;
   }
   const rows = await query<{ therapist_id: string; child_id: string; structured_metrics: Record<string, unknown> }>(
     `SELECT therapist_id, child_id, structured_metrics
      FROM sessions
-     WHERE therapist_id IS NOT NULL
-       AND session_date >= (CURRENT_DATE - make_interval(days => $1::int))
+     WHERE tenant_id = $1
+       AND therapist_id IS NOT NULL
+       AND session_date >= (CURRENT_DATE - make_interval(days => $2::int))
        ${cond}`,
     params
   );
@@ -233,8 +242,9 @@ type FeedbackStats = { avgRating: number | null; ratingCount: number };
 async function getFeedbackStatsByTherapist(
   filters: DateRangeFilter & { therapistId?: string }
 ): Promise<Map<string, FeedbackStats>> {
-  const params: unknown[] = [];
-  const conditions: string[] = ['sc.rating IS NOT NULL', 'sc.deleted_at IS NULL', 's.therapist_id IS NOT NULL'];
+  const tenantId = getTenantId();
+  const params: unknown[] = [tenantId];
+  const conditions: string[] = ['s.tenant_id = $1', 'sc.rating IS NOT NULL', 'sc.deleted_at IS NULL', 's.therapist_id IS NOT NULL'];
   if (filters.from) {
     params.push(filters.from);
     conditions.push(`s.session_date >= $${params.length}`);
@@ -346,8 +356,10 @@ export type MissingNotesSession = {
 export async function getSessionsMissingNotes(
   filters: DateRangeFilter & { therapistId?: string; limit?: number }
 ): Promise<MissingNotesSession[]> {
-  const params: unknown[] = [];
+  const tenantId = getTenantId();
+  const params: unknown[] = [tenantId];
   const conditions: string[] = [
+    's.tenant_id = $1',
     `(s.notes_text IS NULL OR trim(s.notes_text) = '')`,
     `NOT (
        (s.structured_metrics->>'engagement') IS NOT NULL AND
@@ -425,9 +437,10 @@ export async function getStaleGoalChildren(filters: {
     }
   }
   if (staleChildIds.size === 0) return [];
+  const tenantId = getTenantId();
   const rows = await query<{ id: string; first_name: string; last_name: string }>(
-    `SELECT id, first_name, last_name FROM children WHERE id = ANY($1::uuid[])`,
-    [[...staleChildIds]]
+    `SELECT id, first_name, last_name FROM children WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+    [tenantId, [...staleChildIds]]
   );
   return rows.map((r) => {
     const tid = childToTherapist.get(r.id) ?? '';
@@ -448,17 +461,18 @@ export type NotAttendedChild = {
 
 /** Active children with no completed appointment within the lookback window (or ever). */
 export async function getChildrenNotAttendedRecently(days = 30): Promise<NotAttendedChild[]> {
+  const tenantId = getTenantId();
   const rows = await query<{ id: string; first_name: string; last_name: string; last_completed: string | null }>(
     `SELECT c.id, c.first_name, c.last_name,
             MAX(a.appointment_date) FILTER (WHERE a.status = 'completed') AS last_completed
      FROM children c
      LEFT JOIN appointments a ON a.child_id = c.id
-     WHERE c.deleted_at IS NULL AND (c.status IS NULL OR c.status = 'active')
+     WHERE c.tenant_id = $1 AND c.deleted_at IS NULL AND (c.status IS NULL OR c.status = 'active')
      GROUP BY c.id, c.first_name, c.last_name
      HAVING MAX(a.appointment_date) FILTER (WHERE a.status = 'completed') IS NULL
-         OR MAX(a.appointment_date) FILTER (WHERE a.status = 'completed') < (CURRENT_DATE - make_interval(days => $1::int))
+         OR MAX(a.appointment_date) FILTER (WHERE a.status = 'completed') < (CURRENT_DATE - make_interval(days => $2::int))
      ORDER BY last_completed ASC NULLS FIRST`,
-    [days]
+    [tenantId, days]
   );
   return rows.map((r) => ({
     childId: r.id,
@@ -478,8 +492,9 @@ export type ClinicSummary = {
 
 /** Admin-only clinic-wide totals (includes revenue) — mirrors billing.service.ts's admin-gated financial data. */
 export async function getClinicSummary(filters: DateRangeFilter): Promise<ClinicSummary> {
-  const apptParams: unknown[] = [];
-  const apptConditions: string[] = [];
+  const tenantId = getTenantId();
+  const apptParams: unknown[] = [tenantId];
+  const apptConditions: string[] = ['tenant_id = $1'];
   if (filters.from) {
     apptParams.push(filters.from);
     apptConditions.push(`appointment_date >= $${apptParams.length}`);
@@ -488,7 +503,7 @@ export async function getClinicSummary(filters: DateRangeFilter): Promise<Clinic
     apptParams.push(filters.to);
     apptConditions.push(`appointment_date <= $${apptParams.length}`);
   }
-  const apptWhere = apptConditions.length ? `WHERE ${apptConditions.join(' AND ')}` : '';
+  const apptWhere = `WHERE ${apptConditions.join(' AND ')}`;
   const apptRow = await queryOne<{ completed: string; cancelled: string; total: string }>(
     `SELECT COUNT(*) FILTER (WHERE status = 'completed')::text AS completed,
             COUNT(*) FILTER (WHERE status = 'cancelled')::text AS cancelled,
@@ -497,8 +512,8 @@ export async function getClinicSummary(filters: DateRangeFilter): Promise<Clinic
     apptParams
   );
 
-  const revParams: unknown[] = [];
-  const revConditions: string[] = [`status = 'paid'`];
+  const revParams: unknown[] = [tenantId];
+  const revConditions: string[] = ['tenant_id = $1', `status = 'paid'`];
   if (filters.from) {
     revParams.push(filters.from);
     revConditions.push(`paid_at >= $${revParams.length}::date`);
@@ -514,15 +529,18 @@ export async function getClinicSummary(filters: DateRangeFilter): Promise<Clinic
   );
 
   const childrenRow = await queryOne<{ count: string }>(
-    `SELECT COUNT(*)::text AS count FROM children WHERE deleted_at IS NULL AND (status IS NULL OR status = 'active')`
+    `SELECT COUNT(*)::text AS count FROM children WHERE tenant_id = $1 AND deleted_at IS NULL AND (status IS NULL OR status = 'active')`,
+    [tenantId]
   );
+
+  const tenantRow = await queryOne<{ currency: string }>(`SELECT currency FROM tenants WHERE id = $1`, [tenantId]);
 
   return {
     totalSessionsCompleted: parseInt(apptRow?.completed ?? '0', 10),
     totalCancellations: parseInt(apptRow?.cancelled ?? '0', 10),
     totalAppointments: parseInt(apptRow?.total ?? '0', 10),
     revenueCents: parseInt(revRow?.total ?? '0', 10),
-    currency: revRow?.currency ?? 'AED',
+    currency: revRow?.currency ?? tenantRow?.currency ?? 'AED',
     childrenActive: parseInt(childrenRow?.count ?? '0', 10),
   };
 }

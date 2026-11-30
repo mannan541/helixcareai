@@ -1,7 +1,7 @@
 import { api } from './client';
-import type { User } from './types';
+import type { TenantSummary, User } from './types';
 
-export async function login(email: string, password: string): Promise<{ user: User; token: string }> {
+export async function login(email: string, password: string): Promise<{ user: User; tenant?: TenantSummary; token: string }> {
   const { data } = await api.post('/api/auth/login', { email, password });
   return data;
 }
@@ -11,14 +11,15 @@ export async function register(input: {
   password: string;
   fullName: string;
   role: string;
+  clinicSlug?: string;
 }): Promise<{ user: User; message?: string }> {
   const { data } = await api.post('/api/auth/register', input);
   return data;
 }
 
-export async function me(): Promise<User> {
+export async function me(): Promise<{ user: User; tenant?: TenantSummary }> {
   const { data } = await api.get('/api/auth/me');
-  return data.user;
+  return { user: data.user, tenant: data.tenant };
 }
 
 export async function updateProfile(input: {

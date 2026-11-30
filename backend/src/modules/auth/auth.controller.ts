@@ -1,4 +1,6 @@
 import { Request, Response } from 'express';
+import { queryOne } from '../../config/database';
+import { DEFAULT_TENANT_ID } from '../../config/tenantContext';
 import * as authService from './auth.service';
 import { signToken } from './auth.service';
 import * as childrenService from '../children/children.service';
@@ -6,6 +8,41 @@ import * as sessionsService from '../sessions/sessions.service';
 import * as notificationsEmit from '../notifications/notifications.emit';
 import * as auditService from '../audit/audit.service';
 import * as appointmentsService from '../appointments/appointments.service';
+
+async function getTenantSummary(tenantId: string) {
+  const row = await queryOne<{
+    id: string;
+    name: string;
+    slug: string;
+    status: string;
+    currency: string;
+    timezone: string;
+    logo_url: string | null;
+    primary_color: string | null;
+    plan_slug: string | null;
+    plan_name: string | null;
+  }>(
+    `SELECT t.id, t.name, t.slug, t.status, t.currency, t.timezone, t.logo_url, t.primary_color,
+            p.slug AS plan_slug, p.name AS plan_name
+     FROM tenants t
+     LEFT JOIN saas_plans p ON p.id = t.plan_id
+     WHERE t.id = $1`,
+    [tenantId]
+  );
+  if (!row) return undefined;
+  return {
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    status: row.status,
+    currency: row.currency,
+    timezone: row.timezone,
+    logoUrl: row.logo_url,
+    primaryColor: row.primary_color,
+    planSlug: row.plan_slug,
+    planName: row.plan_name,
+  };
+}
 
 export async function listTherapists(req: Request, res: Response): Promise<void> {
   const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 50, 1), 100);
@@ -32,12 +69,25 @@ export async function listTherapists(req: Request, res: Response): Promise<void>
 }
 
 export async function register(req: Request, res: Response): Promise<void> {
-  const { email, password, fullName, role } = req.body as {
+  const { email, password, fullName, role, clinicSlug } = req.body as {
     email: string;
     password: string;
     fullName: string;
     role: string;
+    clinicSlug?: string;
   };
+  let targetTenantId = DEFAULT_TENANT_ID;
+  if (clinicSlug && clinicSlug.trim()) {
+    const tenant = await queryOne<{ id: string; status: string }>(
+      `SELECT id, status FROM tenants WHERE slug = $1 AND deleted_at IS NULL`,
+      [clinicSlug.trim().toLowerCase()]
+    );
+    if (!tenant || tenant.status === 'suspended' || tenant.status === 'cancelled') {
+      res.status(404).json({ error: 'Clinic not found or not accepting registrations' });
+      return;
+    }
+    targetTenantId = tenant.id;
+  }
   const existing = await authService.findUserByEmail(email);
   if (existing) {
     // If the email belongs to a user that is not currently active (disabled or soft-deleted), reactivate that account instead of failing.
@@ -49,6 +99,7 @@ export async function register(req: Request, res: Response): Promise<void> {
           userId: existing.id,
           adminId: null,
           details: { email: existing.email },
+          tenantId: existing.tenant_id,
         })
         .catch((err) => console.error('[audit] user_reactivated_via_signup failed:', err));
 
@@ -68,11 +119,12 @@ export async function register(req: Request, res: Response): Promise<void> {
     res.status(409).json({ error: 'Email already registered' });
     return;
   }
-  const user = await authService.createUser(email, password, fullName, role, undefined, false);
+  const user = await authService.createUser(email, password, fullName, role, undefined, false, undefined, undefined, targetTenantId);
   notificationsEmit.notifyAdminsOfSignupRequest({
     email: user.email,
     fullName: user.full_name,
     role: user.role,
+    tenantId: targetTenantId,
   }).catch((err) => console.error('[notifications] notifyAdminsOfSignupRequest failed:', err));
   res.status(201).json({
     user: { id: user.id, email: user.email, fullName: user.full_name, role: user.role, title: user.title },
@@ -104,16 +156,24 @@ export async function login(req: Request, res: Response): Promise<void> {
     res.status(403).json({ error: 'Account pending approval. An admin must approve your account before you can sign in.' });
     return;
   }
+  const tenantId = user.tenant_id || DEFAULT_TENANT_ID;
+  const tenant = await getTenantSummary(tenantId);
+  if (user.role !== 'super_admin' && tenant && (tenant.status === 'suspended' || tenant.status === 'cancelled')) {
+    res.status(403).json({ error: 'Your clinic account is currently suspended. Please contact support.' });
+    return;
+  }
   const token = signToken({
     userId: user.id,
     email: user.email,
     role: user.role,
+    tenantId,
   });
-  const fullUser = await authService.findUserById(user.id);
+  const fullUser = await authService.findUserById(user.id, false);
   const u = fullUser ?? user;
   res.json({
     user: {
       id: u.id,
+      tenantId,
       email: u.email,
       fullName: u.full_name,
       role: u.role,
@@ -121,6 +181,7 @@ export async function login(req: Request, res: Response): Promise<void> {
       mobileNumber: u.mobile_number ?? undefined,
       showMobileToParents: u.role === 'therapist' ? u.show_mobile_to_parents : undefined,
     },
+    tenant,
     token,
   });
 }
@@ -130,14 +191,16 @@ export async function me(req: Request, res: Response): Promise<void> {
     res.status(401).json({ error: 'Not authenticated' });
     return;
   }
-  const user = await authService.findUserById(req.user.userId);
+  const user = await authService.findUserById(req.user.userId, false);
   if (!user) {
     res.status(404).json({ error: 'User not found' });
     return;
   }
+  const tenant = await getTenantSummary(req.user.tenantId);
   res.json({
     user: {
       id: user.id,
+      tenantId: req.user.tenantId,
       email: user.email,
       fullName: user.full_name,
       role: user.role,
@@ -145,6 +208,7 @@ export async function me(req: Request, res: Response): Promise<void> {
       mobileNumber: user.mobile_number ?? undefined,
       showMobileToParents: user.role === 'therapist' ? user.show_mobile_to_parents : undefined,
     },
+    tenant,
   });
 }
 

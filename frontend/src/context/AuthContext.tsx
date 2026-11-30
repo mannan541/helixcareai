@@ -1,12 +1,14 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { getToken, setToken, setOnUnauthorized } from '../api/client';
 import * as authApi from '../api/auth';
-import type { User } from '../api/types';
+import type { TenantSummary, User } from '../api/types';
 
 type AuthState = {
   user: User | null;
+  tenant: TenantSummary | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
+  setSession: (user: User, tenant: TenantSummary | null, token: string) => void;
   logout: () => void;
   refreshUser: () => Promise<void>;
 };
@@ -15,11 +17,13 @@ const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [tenant, setTenant] = useState<TenantSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
   const logout = () => {
     setToken(null);
     setUser(null);
+    setTenant(null);
   };
 
   useEffect(() => {
@@ -30,24 +34,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     authApi
       .me()
-      .then(setUser)
+      .then(({ user: u, tenant: t }) => {
+        setUser(u);
+        setTenant(t ?? null);
+      })
       .catch(() => setToken(null))
       .finally(() => setLoading(false));
   }, []);
 
   const login = async (email: string, password: string) => {
-    const { user: u, token } = await authApi.login(email, password);
+    const { user: u, tenant: t, token } = await authApi.login(email, password);
     setToken(token);
     setUser(u);
+    setTenant(t ?? null);
+  };
+
+  const setSession = (u: User, t: TenantSummary | null, token: string) => {
+    setToken(token);
+    setUser(u);
+    setTenant(t);
   };
 
   const refreshUser = async () => {
-    const u = await authApi.me();
+    const { user: u, tenant: t } = await authApi.me();
     setUser(u);
+    setTenant(t ?? null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, tenant, loading, login, setSession, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

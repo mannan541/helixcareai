@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { getTenantOverride, setTenantOverride } from '../api/client';
 import { unreadCount as getUnreadCount } from '../api/notifications';
 import { ConfirmDialog } from './ui';
 
@@ -9,7 +10,10 @@ function buildNav(role: string) {
     { to: '/dashboard', label: 'Dashboard', icon: '📊' },
     { to: '/children', label: 'Children', icon: '🧒' },
   ];
-  if (role === 'admin') {
+  if (role === 'super_admin') {
+    items.unshift({ to: '/super-admin', label: 'Platform Admin', icon: '🌐' });
+  }
+  if (role === 'admin' || role === 'super_admin') {
     items.push({ to: '/admin/users', label: 'Users', icon: '👥' });
     items.push({ to: '/assessments/admin', label: 'Assessments', icon: '📊' });
     items.push({ to: '/billing/admin', label: 'Billing', icon: '💳' });
@@ -17,6 +21,7 @@ function buildNav(role: string) {
     items.push({ to: '/resources', label: 'Resource Library', icon: '📚' });
     items.push({ to: '/admin/appointments', label: 'Appointments', icon: '📅' });
     items.push({ to: '/admin/slots', label: 'Manage Slots', icon: '🕒' });
+    items.push({ to: '/admin/clinic-settings', label: 'Clinic Settings', icon: '⚙️' });
   } else if (role === 'therapist') {
     items.push({ to: '/resources', label: 'Resource Library', icon: '📚' });
     items.push({ to: '/schedule/therapist', label: 'My Schedule', icon: '📅' });
@@ -30,11 +35,13 @@ function buildNav(role: string) {
 }
 
 export default function Layout() {
-  const { user, logout } = useAuth();
+  const { user, tenant, logout, refreshUser } = useAuth();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const tenantOverride = getTenantOverride();
+  const brandName = tenant?.name && tenant.slug !== 'default' ? tenant.name : 'HelixCareAI';
 
   useEffect(() => {
     getUnreadCount()
@@ -76,8 +83,12 @@ export default function Layout() {
           className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-4 py-4 text-left hover:bg-slate-50"
           aria-label="Go to dashboard"
         >
-          <span className="text-2xl">🩺</span>
-          <span className="text-lg font-bold text-primary-dark">HelixCareAI</span>
+          {tenant?.logoUrl ? (
+            <img src={tenant.logoUrl} alt={brandName} className="h-7 w-7 rounded object-cover" />
+          ) : (
+            <span className="text-2xl">🩺</span>
+          )}
+          <span className="truncate text-lg font-bold text-primary-dark">{brandName}</span>
         </button>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{nav}</div>
       </aside>
@@ -115,8 +126,23 @@ export default function Layout() {
             </button>
             <div>
               <p className="text-sm font-semibold text-slate-900">{user.fullName}</p>
-              <p className="text-xs capitalize text-slate-500">{user.role}</p>
+              <p className="text-xs capitalize text-slate-500">
+                {user.role.replace('_', ' ')}{tenant ? ` · ${tenant.name}` : ''}
+              </p>
             </div>
+            {user.role === 'super_admin' && tenantOverride && (
+              <button
+                type="button"
+                className="rounded-md bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-200"
+                onClick={async () => {
+                  setTenantOverride(null);
+                  await refreshUser();
+                  navigate('/super-admin');
+                }}
+              >
+                Exit Workspace View
+              </button>
+            )}
           </div>
           <div className="flex items-center gap-1">
             <button className="relative rounded-lg p-2 text-lg hover:bg-slate-100" onClick={() => navigate('/notifications')} title="Notifications">

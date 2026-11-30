@@ -1,5 +1,7 @@
 import { Request, Response } from 'express';
 import { queryOne } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
+import { enforceTherapistQuota } from '../../middleware/quota';
 import * as authService from '../auth/auth.service';
 import * as auditService from '../audit/audit.service';
 import * as childrenService from '../children/children.service';
@@ -7,6 +9,7 @@ import * as childrenService from '../children/children.service';
 const DEFAULT_PASSWORD = '12345678';
 
 export async function getDashboardCounts(req: Request, res: Response): Promise<void> {
+  const tenantId = getTenantId();
   const row = await queryOne<{
     children: string;
     therapists: string;
@@ -19,15 +22,16 @@ export async function getDashboardCounts(req: Request, res: Response): Promise<v
     total_appointments: string;
   }>(
     `SELECT
-      (SELECT COUNT(*)::text FROM children) AS children,
-      (SELECT COUNT(*)::text FROM users WHERE role = 'therapist' AND deleted_at IS NULL) AS therapists,
-      (SELECT COUNT(*)::text FROM users WHERE role = 'parent' AND deleted_at IS NULL) AS parents,
-      (SELECT COUNT(*)::text FROM users WHERE role = 'admin' AND deleted_at IS NULL) AS admins,
-      (SELECT COUNT(*)::text FROM users WHERE deleted_at IS NULL) AS total_users,
-      (SELECT COUNT(*)::text FROM users WHERE deleted_at IS NULL AND approved_at IS NULL) AS pending_users,
-      (SELECT COUNT(*)::text FROM clinic_slots) AS clinic_slots,
-      (SELECT COUNT(*)::text FROM appointments WHERE status = 'pending') AS pending_appointments,
-      (SELECT COUNT(*)::text FROM appointments) AS total_appointments`
+      (SELECT COUNT(*)::text FROM children WHERE tenant_id = $1 AND deleted_at IS NULL) AS children,
+      (SELECT COUNT(*)::text FROM users WHERE tenant_id = $1 AND role = 'therapist' AND deleted_at IS NULL) AS therapists,
+      (SELECT COUNT(*)::text FROM users WHERE tenant_id = $1 AND role = 'parent' AND deleted_at IS NULL) AS parents,
+      (SELECT COUNT(*)::text FROM users WHERE tenant_id = $1 AND role = 'admin' AND deleted_at IS NULL) AS admins,
+      (SELECT COUNT(*)::text FROM users WHERE tenant_id = $1 AND role <> 'super_admin' AND deleted_at IS NULL) AS total_users,
+      (SELECT COUNT(*)::text FROM users WHERE tenant_id = $1 AND role <> 'super_admin' AND deleted_at IS NULL AND approved_at IS NULL) AS pending_users,
+      (SELECT COUNT(*)::text FROM clinic_slots WHERE tenant_id = $1) AS clinic_slots,
+      (SELECT COUNT(*)::text FROM appointments WHERE tenant_id = $1 AND status = 'pending' AND deleted_at IS NULL) AS pending_appointments,
+      (SELECT COUNT(*)::text FROM appointments WHERE tenant_id = $1 AND deleted_at IS NULL) AS total_appointments`,
+    [tenantId]
   );
   if (!row) {
     res.json({ children: 0, therapists: 0, parents: 0, admins: 0, totalUsers: 0, pendingUsers: 0, clinicSlots: 0, pendingAppointments: 0, totalAppointments: 0 });
@@ -58,8 +62,16 @@ export async function createUser(req: Request, res: Response): Promise<void> {
     res.status(400).json({ error: 'Role must be therapist or parent' });
     return;
   }
+  const tenantId = getTenantId();
+  if (role === 'therapist') {
+    await enforceTherapistQuota(tenantId);
+  }
   const existing = await authService.findUserByEmail(email);
   if (existing) {
+    if (existing.tenant_id !== tenantId) {
+      res.status(409).json({ error: 'Email is already registered with another clinic' });
+      return;
+    }
     // If this email belongs to a user that is not currently active (disabled or soft-deleted), reactivate them instead of failing.
     if (!existing.is_active || existing.deleted_at || existing.disabled_at) {
       await authService.reactivateUserForSignup(existing.id);

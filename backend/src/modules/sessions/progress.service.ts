@@ -1,4 +1,5 @@
 import { query } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
 
 function metricNum(metrics: Record<string, unknown>, key: string): number | null {
   const v = metrics[key];
@@ -22,12 +23,14 @@ export async function recordSessionProgress(
   const focus = metricNum(structuredMetrics, 'focus');
 
   if (communication == null && engagement == null && focus == null) return;
+  const tenantId = getTenantId();
 
   await query(
     `INSERT INTO child_progress_logs
-       (child_id, logged_at, communication_score, social_score, behavioral_score, cognitive_score, notes, created_by)
-     VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8)`,
+       (tenant_id, child_id, logged_at, communication_score, social_score, behavioral_score, cognitive_score, notes, created_by)
+     VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9)`,
     [
+      tenantId,
       childId,
       sessionDate,
       communication,
@@ -50,9 +53,10 @@ export async function recordSessionProgress(
        AVG((structured_metrics->>'focus')::numeric) AS avg_focus
      FROM sessions
      WHERE child_id = $1
+       AND tenant_id = $2
        AND structured_metrics IS NOT NULL
        AND structured_metrics != '{}'::jsonb`,
-    [childId]
+    [childId, tenantId]
   );
 
   const avg = avgRows[0];
@@ -76,6 +80,6 @@ export async function recordSessionProgress(
   setScore('cognitive_score', avg.avg_focus);
 
   if (updates.length === 0) return;
-  values.push(childId);
-  await query(`UPDATE children SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $${i}`, values);
+  values.push(childId, tenantId);
+  await query(`UPDATE children SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $${i} AND tenant_id = $${i + 1}`, values);
 }

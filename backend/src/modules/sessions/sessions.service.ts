@@ -1,4 +1,5 @@
 import { query, queryOne } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
 import * as childrenService from '../children/children.service';
 import * as therapyEmbeddingStorage from '../ai/therapyEmbeddingStorage';
 import * as progressService from './progress.service';
@@ -32,11 +33,13 @@ export async function create(
     appointmentId?: string | null;
   }
 ): Promise<SessionRow> {
+  const tenantId = getTenantId();
   const rows = await query<SessionRow>(
-    `INSERT INTO sessions (child_id, created_by, therapist_id, session_date, duration_minutes, notes_text, structured_metrics, appointment_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `INSERT INTO sessions (tenant_id, child_id, created_by, therapist_id, session_date, duration_minutes, notes_text, structured_metrics, appointment_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING *`,
     [
+      tenantId,
       data.childId,
       createdByUserId,
       data.therapistId ?? null,
@@ -80,15 +83,17 @@ export type SessionWithUserRow = SessionRow & {
 };
 
 export async function findById(id: string): Promise<SessionRow | null> {
-  return queryOne<SessionRow>('SELECT * FROM sessions WHERE id = $1', [id]);
+  const tenantId = getTenantId();
+  return queryOne<SessionRow>('SELECT * FROM sessions WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
 }
 
 type UserInfoRow = { id: string; full_name: string; email: string; title: string | null };
 
 async function findUserByIdForSession(userId: string): Promise<UserInfoRow | null> {
+  const tenantId = getTenantId();
   const rows = await query<UserInfoRow>(
-    'SELECT id, full_name, email, title FROM users WHERE id = $1',
-    [userId]
+    'SELECT id, full_name, email, title FROM users WHERE id = $1 AND tenant_id = $2',
+    [userId, tenantId]
   );
   return rows[0] ?? null;
 }
@@ -101,9 +106,10 @@ function fillTherapistFromUser(row: SessionWithUserRow, u: UserInfoRow): void {
 }
 
 export async function findByIdWithUser(id: string): Promise<SessionWithUserRow | null> {
+  const tenantId = getTenantId();
   const rows = await query<SessionWithUserRow>(
-    `SELECT ${SESSION_COLS}, ${CB_COLS}, ${TH_COLS}, ${UB_COLS} ${SESSION_JOIN_USERS} WHERE s.id = $1${SESSION_NOT_DELETED}`,
-    [id]
+    `SELECT ${SESSION_COLS}, ${CB_COLS}, ${TH_COLS}, ${UB_COLS} ${SESSION_JOIN_USERS} WHERE s.id = $1 AND s.tenant_id = $2${SESSION_NOT_DELETED}`,
+    [id, tenantId]
   );
   const row = rows[0] ?? null;
   if (row && row.therapist_id && row._th_id == null) {
@@ -117,16 +123,17 @@ export async function findByChildId(
   childId: string,
   opts?: { limit: number; offset: number }
 ): Promise<{ rows: SessionRow[]; total: number }> {
+  const tenantId = getTenantId();
   const limit = opts ? Math.min(Math.max(opts.limit, 1), 100) : 9999;
   const offset = opts ? Math.max(opts.offset, 0) : 0;
   const countRows = await query<{ count: string }>(
-    'SELECT COUNT(*)::text as count FROM sessions WHERE child_id = $1',
-    [childId]
+    'SELECT COUNT(*)::text as count FROM sessions WHERE child_id = $1 AND tenant_id = $2',
+    [childId, tenantId]
   );
   const total = parseInt(countRows[0]?.count ?? '0', 10);
   const rows = await query<SessionRow>(
-    'SELECT * FROM sessions WHERE child_id = $1 ORDER BY session_date DESC, created_at DESC LIMIT $2 OFFSET $3',
-    [childId, limit, offset]
+    'SELECT * FROM sessions WHERE child_id = $1 AND tenant_id = $2 ORDER BY session_date DESC, created_at DESC LIMIT $3 OFFSET $4',
+    [childId, tenantId, limit, offset]
   );
   return { rows, total };
 }
@@ -135,16 +142,17 @@ export async function findByChildIdWithUser(
   childId: string,
   opts?: { limit: number; offset: number }
 ): Promise<{ rows: SessionWithUserRow[]; total: number }> {
+  const tenantId = getTenantId();
   const limit = opts ? Math.min(Math.max(opts.limit, 1), 100) : 9999;
   const offset = opts ? Math.max(opts.offset, 0) : 0;
   const countRows = await query<{ count: string }>(
-    `SELECT COUNT(*)::text as count FROM sessions s WHERE s.child_id = $1`,
-    [childId]
+    `SELECT COUNT(*)::text as count FROM sessions s WHERE s.child_id = $1 AND s.tenant_id = $2`,
+    [childId, tenantId]
   );
   const total = parseInt(countRows[0]?.count ?? '0', 10);
   const rows = await query<SessionWithUserRow>(
-    `SELECT ${SESSION_COLS}, ${CB_COLS}, ${TH_COLS}, ${UB_COLS} ${SESSION_JOIN_USERS} WHERE s.child_id = $1 ORDER BY s.session_date DESC, s.created_at DESC LIMIT $2 OFFSET $3`,
-    [childId, limit, offset]
+    `SELECT ${SESSION_COLS}, ${CB_COLS}, ${TH_COLS}, ${UB_COLS} ${SESSION_JOIN_USERS} WHERE s.child_id = $1 AND s.tenant_id = $2 ORDER BY s.session_date DESC, s.created_at DESC LIMIT $3 OFFSET $4`,
+    [childId, tenantId, limit, offset]
   );
   const missingTherapistIds = [...new Set(rows.filter((r) => r.therapist_id && r._th_id == null).map((r) => r.therapist_id!))];
   if (missingTherapistIds.length > 0) {
@@ -202,9 +210,10 @@ export async function update(
     values.push(JSON.stringify(data.structuredMetrics));
   }
   if (updates.length === 0) return findById(id);
-  values.push(id);
+  const tenantId = getTenantId();
+  values.push(id, tenantId);
   const rows = await query<SessionRow>(
-    `UPDATE sessions SET ${updates.join(', ')} WHERE id = $${i} RETURNING *`,
+    `UPDATE sessions SET ${updates.join(', ')} WHERE id = $${i} AND tenant_id = $${i + 1} RETURNING *`,
     values
   );
   const updated = rows[0] ?? null;
@@ -218,9 +227,10 @@ export async function update(
 }
 
 export async function remove(id: string, _deletedByUserId: string): Promise<boolean> {
+  const tenantId = getTenantId();
   const result = await query<{ id: string }>(
-    'DELETE FROM sessions WHERE id = $1 RETURNING id',
-    [id]
+    'DELETE FROM sessions WHERE id = $1 AND tenant_id = $2 RETURNING id',
+    [id, tenantId]
   );
   return result.length > 0;
 }
@@ -247,7 +257,7 @@ export async function canAccessSession(
 ): Promise<boolean> {
   const session = await findById(sessionId);
   if (!session) return false;
-  if (role === 'admin') return true;
+  if (role === 'admin' || role === 'super_admin') return true;
   const child = await childrenService.findById(session.child_id);
   if (!child) return false;
   return childrenService.canAccessChild(child.user_id, userId, role);
@@ -255,20 +265,22 @@ export async function canAccessSession(
 
 /** Count of sessions where this user is the assigned therapist (for therapist dashboard). */
 export async function countByTherapistId(therapistId: string): Promise<number> {
+  const tenantId = getTenantId();
   const rows = await query<{ count: string }>(
-    'SELECT COUNT(*)::text AS count FROM sessions WHERE therapist_id = $1',
-    [therapistId]
+    'SELECT COUNT(*)::text AS count FROM sessions WHERE therapist_id = $1 AND tenant_id = $2',
+    [therapistId, tenantId]
   );
   return parseInt(rows[0]?.count ?? '0', 10);
 }
 
 /** Count of sessions for children owned by this parent (for parent dashboard). */
 export async function countForParentUserId(parentUserId: string): Promise<number> {
+  const tenantId = getTenantId();
   const rows = await query<{ count: string }>(
     `SELECT COUNT(*)::text AS count FROM sessions s
      INNER JOIN children c ON s.child_id = c.id
-     WHERE c.user_id = $1`,
-    [parentUserId]
+     WHERE c.user_id = $1 AND s.tenant_id = $2`,
+    [parentUserId, tenantId]
   );
   return parseInt(rows[0]?.count ?? '0', 10);
 }
@@ -295,9 +307,10 @@ export async function addSessionComment(
   comment: string,
   rating?: number | null
 ): Promise<SessionCommentWithUserRow> {
+  const tenantId = getTenantId();
   const rows = await query<SessionCommentRow>(
-    `INSERT INTO session_comments (session_id, user_id, comment, rating) VALUES ($1, $2, $3, $4) RETURNING *`,
-    [sessionId, userId, comment, rating ?? null]
+    `INSERT INTO session_comments (tenant_id, session_id, user_id, comment, rating) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [tenantId, sessionId, userId, comment, rating ?? null]
   );
   const row = rows[0];
   const userRows = await query<{ id: string; full_name: string; email: string }>(
@@ -314,21 +327,23 @@ export async function addSessionComment(
 }
 
 export async function listSessionComments(sessionId: string): Promise<SessionCommentWithUserRow[]> {
+  const tenantId = getTenantId();
   const rows = await query<SessionCommentWithUserRow>(
     `SELECT c.id, c.session_id, c.user_id, c.comment, c.rating, c.created_at,
        u.id AS _u_id, u.full_name AS _u_full_name, u.email AS _u_email
      FROM session_comments c
      JOIN users u ON c.user_id = u.id
-     WHERE c.session_id = $1 ORDER BY c.created_at ASC`,
-    [sessionId]
+     WHERE c.session_id = $1 AND c.tenant_id = $2 ORDER BY c.created_at ASC`,
+    [sessionId, tenantId]
   );
   return rows;
 }
 
 export async function findCommentById(commentId: string): Promise<SessionCommentRow | null> {
+  const tenantId = getTenantId();
   const rows = await query<SessionCommentRow>(
-    'SELECT id, session_id, user_id, comment, rating, created_at FROM session_comments WHERE id = $1',
-    [commentId]
+    'SELECT id, session_id, user_id, comment, rating, created_at FROM session_comments WHERE id = $1 AND tenant_id = $2',
+    [commentId, tenantId]
   );
   return rows[0] ?? null;
 }
@@ -342,9 +357,10 @@ export async function updateSessionComment(
 ): Promise<SessionCommentWithUserRow | null> {
   const existing = await findCommentById(commentId);
   if (!existing || existing.user_id !== userId) return null;
+  const tenantId = getTenantId();
   const rows = await query<SessionCommentRow>(
-    `UPDATE session_comments SET comment = $1, rating = COALESCE($2, rating), updated_at = NOW(), updated_by = $3 WHERE id = $4 RETURNING *`,
-    [comment.trim(), rating ?? null, userId, commentId]
+    `UPDATE session_comments SET comment = $1, rating = COALESCE($2, rating), updated_at = NOW(), updated_by = $3 WHERE id = $4 AND tenant_id = $5 RETURNING *`,
+    [comment.trim(), rating ?? null, userId, commentId, tenantId]
   );
   const row = rows[0];
   if (!row) return null;
@@ -365,9 +381,10 @@ export async function updateSessionComment(
 export async function deleteSessionComment(commentId: string, userId: string): Promise<boolean> {
   const existing = await findCommentById(commentId);
   if (!existing || existing.user_id !== userId) return false;
+  const tenantId = getTenantId();
   const result = await query(
-    'DELETE FROM session_comments WHERE id = $1 RETURNING id',
-    [commentId]
+    'DELETE FROM session_comments WHERE id = $1 AND tenant_id = $2 RETURNING id',
+    [commentId, tenantId]
   );
   return result.length > 0;
 }

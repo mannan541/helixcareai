@@ -1,4 +1,5 @@
 import { query } from '../../config/database';
+import { getTenantId } from '../../config/tenantContext';
 
 export type TherapyNoteRow = {
   note_text: string;
@@ -18,22 +19,22 @@ export async function findRelevantNotes(
 }
 
 /**
- * Cross-child search for global assistant.
+ * Cross-child search for global assistant, strictly scoped to active tenant.
  */
 export async function searchAllChildren(
-
   childIds: string[],
   vectorStr: string,
   limit: number = 5
 ): Promise<string[]> {
   if (!childIds.length) return [];
+  const tenantId = getTenantId();
   const rows = await query<TherapyNoteRow>(
     `SELECT note_text, child_id
      FROM therapy_embeddings
-     WHERE child_id = ANY($1)
-     ORDER BY embedding <-> $2::vector
-     LIMIT $3`,
-    [childIds, vectorStr, limit]
+     WHERE tenant_id = $1 AND child_id = ANY($2)
+     ORDER BY embedding <-> $3::vector
+     LIMIT $4`,
+    [tenantId, childIds, vectorStr, limit]
   );
   return rows.map((r) => r.note_text);
 }
