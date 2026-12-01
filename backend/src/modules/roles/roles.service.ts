@@ -5,6 +5,8 @@ import {
   type ModulePermissionsMap,
 } from '../../config/modulesCatalog';
 
+export type BaseRoleType = 'admin' | 'therapist' | 'parent';
+
 export type CustomRoleRow = {
   id: string;
   tenant_id: string;
@@ -12,6 +14,7 @@ export type CustomRoleRow = {
   slug: string;
   description: string | null;
   is_system: boolean;
+  base_role: BaseRoleType;
   permissions: ModulePermissionsMap;
   created_by: string | null;
   created_at: string;
@@ -89,6 +92,7 @@ export async function createRole(
   data: {
     name: string;
     description?: string | null;
+    baseRole?: BaseRoleType;
     permissions: Record<string, unknown>;
   }
 ): Promise<CustomRoleRow> {
@@ -102,12 +106,16 @@ export async function createRole(
     slug = `${slug}-${Math.floor(100 + Math.random() * 900)}`;
   }
 
+  const baseRole: BaseRoleType =
+    data.baseRole && ['admin', 'therapist', 'parent'].includes(data.baseRole)
+      ? data.baseRole
+      : 'therapist';
   const perms = sanitizePermissionsMap(data.permissions);
   const rows = await query<CustomRoleRow>(
-    `INSERT INTO custom_roles (tenant_id, name, slug, description, permissions, created_by)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+    `INSERT INTO custom_roles (tenant_id, name, slug, description, base_role, permissions, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
      RETURNING *`,
-    [tenantId, data.name.trim(), slug, data.description?.trim() || null, JSON.stringify(perms), createdBy]
+    [tenantId, data.name.trim(), slug, data.description?.trim() || null, baseRole, JSON.stringify(perms), createdBy]
   );
   return { ...rows[0], permissions: perms };
 }
@@ -117,6 +125,7 @@ export async function updateRole(
   data: Partial<{
     name: string;
     description: string | null;
+    baseRole: BaseRoleType;
     permissions: Record<string, unknown>;
   }>
 ): Promise<CustomRoleRow | null> {
@@ -124,12 +133,17 @@ export async function updateRole(
   const existing = await getRoleById(id);
   if (!existing) return null;
 
+  const baseRole =
+    data.baseRole && ['admin', 'therapist', 'parent'].includes(data.baseRole)
+      ? data.baseRole
+      : existing.base_role;
   const perms = data.permissions !== undefined ? sanitizePermissionsMap(data.permissions) : existing.permissions;
   const rows = await query<CustomRoleRow>(
     `UPDATE custom_roles SET
        name = COALESCE($3, name),
        description = COALESCE($4, description),
-       permissions = $5::jsonb,
+       base_role = $5,
+       permissions = $6::jsonb,
        updated_at = NOW()
      WHERE id = $1 AND tenant_id = $2
      RETURNING *`,
@@ -138,6 +152,7 @@ export async function updateRole(
       tenantId,
       data.name?.trim(),
       data.description !== undefined ? (data.description?.trim() || null) : undefined,
+      baseRole,
       JSON.stringify(perms),
     ]
   );
@@ -191,10 +206,10 @@ export async function assignRoleToUsers(
   if (validIds.length === 0) return { assignedCount: 0 };
 
   const updated = await query<{ id: string }>(
-    `UPDATE users SET custom_role_id = $1, updated_at = NOW()
+    `UPDATE users SET custom_role_id = $1, role = $4, updated_at = NOW()
      WHERE tenant_id = $2 AND id = ANY($3::uuid[]) AND role <> 'super_admin' AND deleted_at IS NULL
      RETURNING id`,
-    [roleId, tenantId, validIds]
+    [roleId, tenantId, validIds, role.base_role]
   );
 
   return { assignedCount: updated.length };

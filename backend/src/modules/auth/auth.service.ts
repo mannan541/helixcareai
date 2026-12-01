@@ -14,6 +14,8 @@ export type UserRow = {
   password_hash: string;
   full_name: string;
   role: string;
+  custom_role_id?: string | null;
+  custom_role_name?: string | null;
   title: string | null;
   approved_at: string | null;
   deleted_at: string | null;
@@ -106,12 +108,16 @@ export async function findUserById(id: string, scopedToTenant: boolean = true): 
   const tenantId = getTenantId();
   const row = await queryOne<UserRow>(
     scopedToTenant
-      ? `SELECT id, tenant_id, email, password_hash, full_name, role, title, approved_at, deleted_at, disabled_at, is_active,
-         mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents
-         FROM users WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`
-      : `SELECT id, tenant_id, email, password_hash, full_name, role, title, approved_at, deleted_at, disabled_at, is_active,
-         mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents
-         FROM users WHERE id = $1 AND deleted_at IS NULL`,
+      ? `SELECT u.id, u.tenant_id, u.email, u.password_hash, u.full_name, u.role, u.custom_role_id, cr.name AS custom_role_name, u.title, u.approved_at, u.deleted_at, u.disabled_at, u.is_active,
+         u.mobile_number, COALESCE(u.show_mobile_to_parents, false) AS show_mobile_to_parents
+         FROM users u
+         LEFT JOIN custom_roles cr ON cr.id = u.custom_role_id AND cr.tenant_id = u.tenant_id
+         WHERE u.id = $1 AND u.tenant_id = $2 AND u.deleted_at IS NULL`
+      : `SELECT u.id, u.tenant_id, u.email, u.password_hash, u.full_name, u.role, u.custom_role_id, cr.name AS custom_role_name, u.title, u.approved_at, u.deleted_at, u.disabled_at, u.is_active,
+         u.mobile_number, COALESCE(u.show_mobile_to_parents, false) AS show_mobile_to_parents
+         FROM users u
+         LEFT JOIN custom_roles cr ON cr.id = u.custom_role_id AND cr.tenant_id = u.tenant_id
+         WHERE u.id = $1 AND u.deleted_at IS NULL`,
     scopedToTenant ? [id, tenantId] : [id]
   );
   if (!row) return null;
@@ -143,13 +149,17 @@ export async function verifyUserPassword(userId: string, password: string): Prom
   return verifyPassword(password, row.password_hash);
 }
 
-export type UserListItem = { id: string; email: string; full_name: string; role: string; title: string | null; approved_at: string | null; disabled_at: string | null; deleted_at: string | null; mobile_number: string | null; show_mobile_to_parents: boolean; child_names: string[] | null };
+export type UserListItem = { id: string; email: string; full_name: string; role: string; custom_role_id: string | null; custom_role_name: string | null; title: string | null; approved_at: string | null; disabled_at: string | null; deleted_at: string | null; mobile_number: string | null; show_mobile_to_parents: boolean; child_names: string[] | null };
 
 /** Correlated subquery: names of children linked to this user (only non-empty for parent role). */
 const CHILD_NAMES_SUBQUERY = `(
   SELECT array_agg(c.first_name || ' ' || c.last_name ORDER BY c.first_name)
   FROM children c WHERE c.user_id = users.id AND c.deleted_at IS NULL
 ) AS child_names`;
+
+const CUSTOM_ROLE_NAME_SUBQUERY = `(
+  SELECT cr.name FROM custom_roles cr WHERE cr.id = users.custom_role_id AND cr.tenant_id = users.tenant_id LIMIT 1
+) AS custom_role_name`;
 
 const SORT_COLUMNS = ['full_name', 'email', 'role', 'approved_at', 'disabled_at', 'deleted_at'] as const;
 type SortColumn = (typeof SORT_COLUMNS)[number];
@@ -195,7 +205,7 @@ export async function findUsers(opts: {
   const limitIdx = params.length + 1;
   const offsetIdx = params.length + 2;
   const users = await query<UserListItem>(
-    `SELECT id, email, full_name, role, title, approved_at, disabled_at, NULL::timestamptz AS deleted_at, mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents, ${CHILD_NAMES_SUBQUERY} FROM users ${where} ${orderClause(sortBy, sortOrder)} LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+    `SELECT id, email, full_name, role, custom_role_id, ${CUSTOM_ROLE_NAME_SUBQUERY}, title, approved_at, disabled_at, NULL::timestamptz AS deleted_at, mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents, ${CHILD_NAMES_SUBQUERY} FROM users ${where} ${orderClause(sortBy, sortOrder)} LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
     [...params, limit, offset]
   );
   return { users, total };
@@ -233,7 +243,7 @@ export async function findUsersArchived(opts: {
   const limitIdx = params.length + 1;
   const offsetIdx = params.length + 2;
   const users = await query<UserListItem>(
-    `SELECT id, email, full_name, role, title, approved_at, disabled_at, deleted_at, mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents, ${CHILD_NAMES_SUBQUERY} FROM users ${where} ${orderClause(sortBy, sortOrder)} LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+    `SELECT id, email, full_name, role, custom_role_id, ${CUSTOM_ROLE_NAME_SUBQUERY}, title, approved_at, disabled_at, deleted_at, mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents, ${CHILD_NAMES_SUBQUERY} FROM users ${where} ${orderClause(sortBy, sortOrder)} LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
     [...params, limit, offset]
   );
   return { users, total };
@@ -248,17 +258,26 @@ export async function createUser(
   approved: boolean = false,
   mobileNumber?: string | null,
   showMobileToParents?: boolean,
-  tenantId: string = getTenantId()
-): Promise<{ id: string; tenant_id: string; email: string; full_name: string; role: string; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean }> {
+  tenantId: string = getTenantId(),
+  customRoleId?: string | null
+): Promise<{ id: string; tenant_id: string; email: string; full_name: string; role: string; custom_role_id: string | null; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean }> {
   const emailNorm = email.toLowerCase().trim();
   const hash = await hashPassword(password);
   const approvedAt = approved ? new Date() : null;
   const show = showMobileToParents === true;
-  const rows = await query<{ id: string; tenant_id: string; email: string; full_name: string; role: string; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean }>(
-    `INSERT INTO users (tenant_id, email, password_hash, full_name, role, title, approved_at, mobile_number, show_mobile_to_parents)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     RETURNING id, tenant_id, email, full_name, role, title, mobile_number, show_mobile_to_parents`,
-    [tenantId, emailNorm, hash, fullName.trim(), role, title ?? null, approvedAt, (mobileNumber ?? '').trim() || null, show]
+  let resolvedCustomRoleId = customRoleId ?? null;
+  if (!resolvedCustomRoleId && ['admin', 'therapist', 'parent'].includes(role)) {
+    const defaultRole = await queryOne<{ id: string }>(
+      `SELECT id FROM custom_roles WHERE tenant_id = $1 AND slug = $2 LIMIT 1`,
+      [tenantId, role]
+    );
+    resolvedCustomRoleId = defaultRole?.id ?? null;
+  }
+  const rows = await query<{ id: string; tenant_id: string; email: string; full_name: string; role: string; custom_role_id: string | null; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean }>(
+    `INSERT INTO users (tenant_id, email, password_hash, full_name, role, custom_role_id, title, approved_at, mobile_number, show_mobile_to_parents)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     RETURNING id, tenant_id, email, full_name, role, custom_role_id, title, mobile_number, show_mobile_to_parents`,
+    [tenantId, emailNorm, hash, fullName.trim(), role, resolvedCustomRoleId, title ?? null, approvedAt, (mobileNumber ?? '').trim() || null, show]
   );
   return rows[0];
 }
@@ -333,12 +352,13 @@ export async function updateUser(
   data: {
     fullName?: string;
     role?: 'admin' | 'therapist' | 'parent';
+    customRoleId?: string | null;
     password?: string;
     title?: string | null;
     mobileNumber?: string | null;
     showMobileToParents?: boolean;
   }
-): Promise<{ id: string; email: string; full_name: string; role: string; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean } | null> {
+): Promise<{ id: string; email: string; full_name: string; role: string; custom_role_id: string | null; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean } | null> {
   const updates: string[] = [];
   const values: unknown[] = [];
   let i = 1;
@@ -349,6 +369,10 @@ export async function updateUser(
   if (data.role !== undefined && ['admin', 'therapist', 'parent'].includes(data.role)) {
     updates.push(`role = $${i++}`);
     values.push(data.role);
+  }
+  if (data.customRoleId !== undefined) {
+    updates.push(`custom_role_id = $${i++}`);
+    values.push(data.customRoleId);
   }
   if (data.password !== undefined && data.password.length > 0) {
     updates.push(`password_hash = $${i++}`);
@@ -368,9 +392,9 @@ export async function updateUser(
   }
   if (updates.length === 0) return null;
   values.push(id);
-  const rows = await query<{ id: string; email: string; full_name: string; role: string; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean }>(
+  const rows = await query<{ id: string; email: string; full_name: string; role: string; custom_role_id: string | null; title: string | null; mobile_number: string | null; show_mobile_to_parents: boolean }>(
     `UPDATE users SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $${i}
-     RETURNING id, email, full_name, role, title, mobile_number, show_mobile_to_parents`,
+     RETURNING id, email, full_name, role, custom_role_id, title, mobile_number, show_mobile_to_parents`,
     values
   );
   return rows[0] ?? null;

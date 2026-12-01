@@ -7,6 +7,7 @@ import {
   listRoles,
   updateRole,
   type AppModuleItem,
+  type BaseRoleType,
   type CustomRoleItem,
 } from '../api/roles';
 import { listUsers } from '../api/admin';
@@ -24,8 +25,10 @@ export default function RolesManagementPage() {
 
   // Create / edit role form
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingIsSystem, setEditingIsSystem] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [baseRole, setBaseRole] = useState<BaseRoleType>('therapist');
   const [permissions, setPermissions] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
 
@@ -61,8 +64,10 @@ export default function RolesManagementPage() {
 
   const resetForm = () => {
     setEditingId(null);
+    setEditingIsSystem(false);
     setName('');
     setDescription('');
+    setBaseRole('therapist');
     const blank: Record<string, boolean> = {};
     for (const m of modules) blank[m.key] = false;
     setPermissions(blank);
@@ -70,8 +75,10 @@ export default function RolesManagementPage() {
 
   const startEdit = (r: CustomRoleItem) => {
     setEditingId(r.id);
+    setEditingIsSystem(r.isSystem);
     setName(r.name);
     setDescription(r.description ?? '');
+    setBaseRole(r.baseRole ?? 'therapist');
     setPermissions({ ...r.permissions });
     setNotice('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -99,6 +106,7 @@ export default function RolesManagementPage() {
         await updateRole(editingId, {
           name: name.trim(),
           description: description.trim() || null,
+          baseRole: editingIsSystem ? undefined : baseRole,
           permissions,
         });
         setNotice('Role updated.');
@@ -106,6 +114,7 @@ export default function RolesManagementPage() {
         await createRole({
           name: name.trim(),
           description: description.trim() || null,
+          baseRole,
           permissions,
         });
         setNotice('Role created.');
@@ -177,7 +186,7 @@ export default function RolesManagementPage() {
           )}
         </div>
         <form onSubmit={handleSaveRole} className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Role Name" required>
               <input
                 className={inputCls}
@@ -186,6 +195,18 @@ export default function RolesManagementPage() {
                 onChange={(e) => setName(e.target.value)}
                 required
               />
+            </Field>
+            <Field label="Base Access Type" required>
+              <select
+                className={inputCls}
+                value={baseRole}
+                disabled={editingIsSystem}
+                onChange={(e) => setBaseRole(e.target.value as BaseRoleType)}
+              >
+                <option value="therapist">Therapist</option>
+                <option value="parent">Parent</option>
+                <option value="admin">Admin</option>
+              </select>
             </Field>
             <Field label="Description (optional)">
               <input
