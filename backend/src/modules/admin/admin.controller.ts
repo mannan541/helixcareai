@@ -5,6 +5,7 @@ import { enforceTherapistQuota } from '../../middleware/quota';
 import * as authService from '../auth/auth.service';
 import * as auditService from '../audit/audit.service';
 import * as childrenService from '../children/children.service';
+import * as rolesService from '../roles/roles.service';
 
 const DEFAULT_PASSWORD = '12345678';
 
@@ -51,15 +52,26 @@ export async function getDashboardCounts(req: Request, res: Response): Promise<v
 }
 
 export async function createUser(req: Request, res: Response): Promise<void> {
-  const { email, fullName, role, title, childIds } = req.body as {
+  const { email, fullName, role: rawRole, customRoleId, title, childIds } = req.body as {
     email: string;
     fullName: string;
-    role: string;
+    role?: string;
+    customRoleId?: string | null;
     title?: string | null;
     childIds?: string[];
   };
-  if (!['admin', 'therapist', 'parent'].includes(role)) {
-    res.status(400).json({ error: 'Role must be admin, therapist, or parent' });
+  let role = rawRole;
+  let resolvedCustomRoleId: string | null = customRoleId ?? null;
+  if (resolvedCustomRoleId) {
+    const customRole = await rolesService.getRoleById(resolvedCustomRoleId);
+    if (!customRole) {
+      res.status(404).json({ error: 'Selected role not found' });
+      return;
+    }
+    role = customRole.base_role;
+  }
+  if (!role || !['admin', 'therapist', 'parent'].includes(role)) {
+    res.status(400).json({ error: 'Role must be admin, therapist, or parent (or a valid custom role)' });
     return;
   }
   const tenantId = getTenantId();
@@ -75,7 +87,6 @@ export async function createUser(req: Request, res: Response): Promise<void> {
     // If this email belongs to a user that is not currently active (disabled or soft-deleted), reactivate them instead of failing.
     if (!existing.is_active || existing.deleted_at || existing.disabled_at) {
       await authService.reactivateUserForSignup(existing.id);
-      // Ensure the account is approved so they can sign in immediately.
       if (!existing.approved_at) {
         await authService.approveUser(existing.id);
       }
@@ -101,12 +112,23 @@ export async function createUser(req: Request, res: Response): Promise<void> {
     return;
   }
   const titleToSet = (role === 'therapist' || role === 'parent') ? (title ?? null) : null;
-  const user = await authService.createUser(email, DEFAULT_PASSWORD, fullName, role, titleToSet, true);
+  const user = await authService.createUser(
+    email,
+    DEFAULT_PASSWORD,
+    fullName,
+    role,
+    titleToSet,
+    true,
+    undefined,
+    undefined,
+    tenantId,
+    resolvedCustomRoleId
+  );
   if (role === 'parent' && childIds && Array.isArray(childIds) && childIds.length > 0) {
     await childrenService.assignChildrenToUser(childIds, user.id);
   }
   res.status(201).json({
-    user: { id: user.id, email: user.email, fullName: user.full_name, role: user.role, title: user.title },
+    user: { id: user.id, email: user.email, fullName: user.full_name, role: user.role, customRoleId: user.custom_role_id, title: user.title },
     message: 'User created with default password 12345678. They can sign in immediately (no approval required).',
   });
 }
@@ -120,11 +142,26 @@ export async function getUser(req: Request, res: Response): Promise<void> {
   }
   const toIsoOrString = (v: string | Date | null | undefined): string | null =>
     v == null ? null : (v as unknown) instanceof Date ? (v as Date).toISOString() : String(v);
-  const payload: { id: string; email: string; fullName: string; role: string; title: string | null; approvedAt?: string | null; disabledAt?: string | null; childIds?: string[]; mobileNumber?: string | null; showMobileToParents?: boolean } = {
+  const payload: {
+    id: string;
+    email: string;
+    fullName: string;
+    role: string;
+    customRoleId?: string | null;
+    customRoleName?: string | null;
+    title: string | null;
+    approvedAt?: string | null;
+    disabledAt?: string | null;
+    childIds?: string[];
+    mobileNumber?: string | null;
+    showMobileToParents?: boolean;
+  } = {
     id: user.id,
     email: user.email,
     fullName: user.full_name,
     role: user.role,
+    customRoleId: user.custom_role_id ?? null,
+    customRoleName: user.custom_role_name ?? null,
     title: user.title,
     approvedAt: toIsoOrString(user.approved_at),
     disabledAt: toIsoOrString(user.disabled_at),
@@ -139,9 +176,10 @@ export async function getUser(req: Request, res: Response): Promise<void> {
 
 export async function updateUser(req: Request, res: Response): Promise<void> {
   const id = req.params.id as string;
-  const { fullName, role, title, password, childIds, mobileNumber, showMobileToParents } = req.body as {
+  const { fullName, role: rawRole, customRoleId, title, password, childIds, mobileNumber, showMobileToParents } = req.body as {
     fullName?: string;
     role?: 'admin' | 'therapist' | 'parent';
+    customRoleId?: string | null;
     title?: string | null;
     password?: string;
     childIds?: string[];
@@ -157,8 +195,28 @@ export async function updateUser(req: Request, res: Response): Promise<void> {
     res.status(403).json({ error: 'Cannot modify a platform super admin account here' });
     return;
   }
-  if (role !== undefined && role !== user.role) {
-    if (!['admin', 'therapist', 'parent'].includes(role)) {
+
+  let role = rawRole;
+  let nextCustomRoleId: string | null | undefined = customRoleId;
+  if (customRoleId) {
+    const customRole = await rolesService.getRoleById(customRoleId);
+    if (!customRole) {
+      res.status(404).json({ error: 'Selected role not found' });
+      return;
+    }
+    role = customRole.base_role;
+  } else if (role !== undefined && role !== user.role && customRoleId === undefined) {
+    // When base role changes without explicit customRoleId (e.g. one-click Make Admin), link to that role's default dynamic role
+    const matched = await queryOne<{ id: string }>(
+      `SELECT id FROM custom_roles WHERE tenant_id = $1 AND slug = $2 LIMIT 1`,
+      [getTenantId(), role]
+    );
+    if (matched) nextCustomRoleId = matched.id;
+  }
+
+  const roleChanged = (role !== undefined && role !== user.role) || (nextCustomRoleId !== undefined && nextCustomRoleId !== user.custom_role_id);
+  if (roleChanged) {
+    if (role !== undefined && !['admin', 'therapist', 'parent'].includes(role)) {
       res.status(400).json({ error: 'Role must be admin, therapist, or parent' });
       return;
     }
@@ -166,7 +224,7 @@ export async function updateUser(req: Request, res: Response): Promise<void> {
       res.status(400).json({ error: 'You cannot change your own role' });
       return;
     }
-    if (role === 'therapist') {
+    if (role === 'therapist' && user.role !== 'therapist') {
       await enforceTherapistQuota(getTenantId());
     }
   }
@@ -174,6 +232,7 @@ export async function updateUser(req: Request, res: Response): Promise<void> {
   const updateData: Parameters<typeof authService.updateUser>[1] = {
     fullName: fullName?.trim(),
     role: role && role !== user.role ? role : undefined,
+    customRoleId: nextCustomRoleId !== undefined ? nextCustomRoleId : undefined,
     title: title !== undefined ? (title === null || title === '' ? null : String(title).trim()) : undefined,
     password: password && password.length > 0 ? password : undefined,
   };
@@ -185,13 +244,19 @@ export async function updateUser(req: Request, res: Response): Promise<void> {
     res.status(400).json({ error: 'Nothing to update' });
     return;
   }
-  if (role && role !== user.role) {
+  if (roleChanged) {
     await auditService
       .log({
         action: 'user_role_changed',
         userId: id,
         adminId: req.user!.userId,
-        details: { email: user.email, oldRole: user.role, newRole: role },
+        details: {
+          email: user.email,
+          oldRole: user.role,
+          newRole: effectiveRole,
+          oldCustomRoleId: user.custom_role_id ?? null,
+          newCustomRoleId: nextCustomRoleId ?? user.custom_role_id ?? null,
+        },
       })
       .catch((err) => console.error('[audit] user_role_changed failed:', err));
   }
@@ -205,6 +270,7 @@ export async function updateUser(req: Request, res: Response): Promise<void> {
       email: userToReturn.email,
       fullName: userToReturn.full_name,
       role: userToReturn.role,
+      customRoleId: userToReturn.custom_role_id ?? null,
       title: userToReturn.title,
       mobileNumber: userToReturn.mobile_number ?? undefined,
       showMobileToParents: userToReturn.role === 'therapist' ? userToReturn.show_mobile_to_parents : undefined,
@@ -232,6 +298,8 @@ export async function listUsers(req: Request, res: Response): Promise<void> {
       email: u.email,
       fullName: u.full_name,
       role: u.role,
+      customRoleId: u.custom_role_id ?? null,
+      customRoleName: u.custom_role_name ?? null,
       title: u.title,
       approvedAt: toIsoOrString(u.approved_at),
       disabledAt: toIsoOrString(u.disabled_at),

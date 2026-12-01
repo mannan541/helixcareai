@@ -1035,3 +1035,59 @@ BEGIN
 EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;
 CREATE INDEX IF NOT EXISTS idx_users_custom_role_id ON users(custom_role_id);
+
+-- Initial dynamic roles (Admin, Therapist, Parent) + backfill (Migration 003)
+DO $$
+BEGIN
+  ALTER TABLE custom_roles
+    ADD COLUMN base_role VARCHAR(30) NOT NULL DEFAULT 'therapist'
+    CHECK (base_role IN ('admin', 'therapist', 'parent'));
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+INSERT INTO custom_roles (tenant_id, name, slug, description, is_system, base_role, permissions)
+SELECT
+  t.id,
+  r.name,
+  r.slug,
+  r.description,
+  true,
+  r.base_role,
+  r.permissions::jsonb
+FROM tenants t
+CROSS JOIN (
+  VALUES
+    (
+      'Admin',
+      'admin',
+      'Full clinic administration access across all enabled modules.',
+      'admin',
+      '{"children":true,"sessions":true,"appointments":true,"clinic_slots":true,"assessments":true,"resources":true,"billing":true,"analytics":true,"reports":true,"ai_chat":true,"users":true,"roles":true}'
+    ),
+    (
+      'Therapist',
+      'therapist',
+      'Clinical access to children, sessions, schedules, assessments, resources, analytics, reports, and AI assistant.',
+      'therapist',
+      '{"children":true,"sessions":true,"appointments":true,"clinic_slots":false,"assessments":true,"resources":true,"billing":false,"analytics":true,"reports":true,"ai_chat":true,"users":false,"roles":false}'
+    ),
+    (
+      'Parent',
+      'parent',
+      'Parent portal access to their children, sessions, schedule, resources, billing, reports, and AI assistant.',
+      'parent',
+      '{"children":true,"sessions":true,"appointments":true,"clinic_slots":false,"assessments":true,"resources":true,"billing":true,"analytics":true,"reports":true,"ai_chat":true,"users":false,"roles":false}'
+    )
+) AS r(name, slug, description, base_role, permissions)
+WHERE t.deleted_at IS NULL
+ON CONFLICT (tenant_id, slug) DO UPDATE
+  SET base_role = EXCLUDED.base_role,
+      is_system = true;
+
+UPDATE users u
+SET custom_role_id = cr.id
+FROM custom_roles cr
+WHERE u.tenant_id = cr.tenant_id
+  AND u.role = cr.slug
+  AND u.role IN ('admin', 'therapist', 'parent')
+  AND u.custom_role_id IS NULL;

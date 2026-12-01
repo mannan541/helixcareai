@@ -37,7 +37,8 @@ export async function getUser(id: string): Promise<User> {
 export async function createUser(input: {
   email: string;
   fullName: string;
-  role: 'admin' | 'therapist' | 'parent';
+  role?: 'admin' | 'therapist' | 'parent';
+  customRoleId?: string | null;
   title?: string;
   childIds?: string[];
 }): Promise<{ user: User; message?: string }> {
@@ -50,6 +51,7 @@ export async function updateUser(
   input: {
     fullName?: string;
     role?: 'admin' | 'therapist' | 'parent';
+    customRoleId?: string | null;
     title?: string | null;
     password?: string;
     childIds?: string[];

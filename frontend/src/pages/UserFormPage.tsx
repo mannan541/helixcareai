@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { createUser, getUser, updateUser } from '../api/admin';
 import { listChildren } from '../api/children';
+import { listRoles, type CustomRoleItem } from '../api/roles';
 import type { Child } from '../api/types';
 import { errorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -27,39 +28,59 @@ export default function UserFormPage() {
   const isSelf = Boolean(userId && currentUser?.id === userId);
   const navigate = useNavigate();
   const [children, setChildren] = useState<Child[]>([]);
-  const [loading, setLoading] = useState(isEdit);
+  const [roles, setRoles] = useState<CustomRoleItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [busy, setBusy] = useState(false);
 
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
-  const [role, setRole] = useState<'admin' | 'therapist' | 'parent'>('therapist');
+  const [selectedRoleId, setSelectedRoleId] = useState<string>('');
+  const [fallbackBaseRole, setFallbackBaseRole] = useState<'admin' | 'therapist' | 'parent'>('therapist');
   const [title, setTitle] = useState('');
   const [password, setPassword] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
   const [showMobileToParents, setShowMobileToParents] = useState(false);
   const [childIds, setChildIds] = useState<string[]>([]);
-  const [editRole, setEditRole] = useState<'admin' | 'therapist' | 'parent'>('therapist');
   const [customTitle, setCustomTitle] = useState(false);
 
   useEffect(() => {
-    listChildren().then(({ children: rows }) => setChildren(rows)).catch(() => {});
-    if (!userId) return;
-    getUser(userId)
-      .then((u) => {
-        setEmail(u.email);
-        setFullName(u.fullName);
-        setEditRole(u.role === 'admin' || u.role === 'parent' ? u.role : 'therapist');
-        setTitle(u.title ?? '');
-        setCustomTitle(Boolean(u.title) && !THERAPIST_TITLES.includes(u.title ?? ''));
-        setMobileNumber(u.mobileNumber ?? '');
-        setShowMobileToParents(u.showMobileToParents ?? false);
-        setChildIds(u.childIds ?? []);
+    Promise.all([
+      listChildren().then(({ children: rows }) => setChildren(rows)).catch(() => {}),
+      listRoles().catch(() => [] as CustomRoleItem[]),
+      userId ? getUser(userId) : Promise.resolve(null),
+    ])
+      .then(([, roleRows, u]) => {
+        setRoles(roleRows);
+        if (u) {
+          setEmail(u.email);
+          setFullName(u.fullName);
+          const base = u.role === 'admin' || u.role === 'parent' ? u.role : 'therapist';
+          setFallbackBaseRole(base);
+          if (u.customRoleId && roleRows.some((r) => r.id === u.customRoleId)) {
+            setSelectedRoleId(u.customRoleId);
+          } else {
+            const matched = roleRows.find((r) => r.slug === u.role) ?? roleRows.find((r) => r.baseRole === base);
+            if (matched) setSelectedRoleId(matched.id);
+          }
+          setTitle(u.title ?? '');
+          setCustomTitle(Boolean(u.title) && !THERAPIST_TITLES.includes(u.title ?? ''));
+          setMobileNumber(u.mobileNumber ?? '');
+          setShowMobileToParents(u.showMobileToParents ?? false);
+          setChildIds(u.childIds ?? []);
+        } else if (roleRows.length > 0) {
+          const defaultTherapist = roleRows.find((r) => r.slug === 'therapist') ?? roleRows[0];
+          setSelectedRoleId(defaultTherapist.id);
+          setFallbackBaseRole(defaultTherapist.baseRole);
+        }
       })
       .catch((err) => setError(errorMessage(err)))
       .finally(() => setLoading(false));
   }, [userId]);
+
+  const selectedRoleObj = roles.find((r) => r.id === selectedRoleId) ?? null;
+  const activeBaseRole = selectedRoleObj?.baseRole ?? fallbackBaseRole;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -69,21 +90,23 @@ export default function UserFormPage() {
       if (isEdit && userId) {
         await updateUser(userId, {
           fullName: fullName.trim() || undefined,
-          role: isSelf ? undefined : editRole,
+          role: isSelf ? undefined : activeBaseRole,
+          customRoleId: isSelf ? undefined : selectedRoleId || undefined,
           title: title.trim() === '' ? null : title.trim(),
           password: password.trim() || undefined,
-          childIds: editRole === 'parent' ? childIds : undefined,
+          childIds: activeBaseRole === 'parent' ? childIds : undefined,
           mobileNumber: mobileNumber.trim() === '' ? null : mobileNumber.trim(),
-          showMobileToParents: editRole === 'therapist' ? showMobileToParents : undefined,
+          showMobileToParents: activeBaseRole === 'therapist' ? showMobileToParents : undefined,
         });
         navigate('/users');
       } else {
         const res = await createUser({
           email: email.trim(),
           fullName: fullName.trim(),
-          role,
+          role: activeBaseRole,
+          customRoleId: selectedRoleId || undefined,
           title: title.trim() || undefined,
-          childIds: role === 'parent' && childIds.length > 0 ? childIds : undefined,
+          childIds: activeBaseRole === 'parent' && childIds.length > 0 ? childIds : undefined,
         });
         setInfo(res.message ?? 'User created with default password 12345678.');
         setTimeout(() => navigate('/users'), 1500);
@@ -97,7 +120,11 @@ export default function UserFormPage() {
 
   if (loading) return <Spinner />;
 
-  const activeRole = isEdit ? editRole : role;
+  const allowedModuleNames = selectedRoleObj
+    ? Object.entries(selectedRoleObj.permissions)
+        .filter(([, allowed]) => allowed)
+        .map(([key]) => key.replace('_', ' '))
+    : [];
 
   return (
     <div>
@@ -122,26 +149,68 @@ export default function UserFormPage() {
             <input className={inputCls} value={fullName} onChange={(e) => setFullName(e.target.value)} required />
           </Field>
           <Field label="Role" required>
-            <select
-              className={inputCls}
-              value={activeRole}
-              disabled={isSelf}
-              onChange={(e) => {
-                const next = e.target.value as 'admin' | 'therapist' | 'parent';
-                if (isEdit) setEditRole(next);
-                else setRole(next);
-              }}
-            >
-              <option value="therapist">Therapist</option>
-              <option value="parent">Parent</option>
-              <option value="admin">Admin</option>
-            </select>
-            {isSelf && (
+            {roles.length > 0 ? (
+              <select
+                className={inputCls}
+                value={selectedRoleId}
+                disabled={isSelf}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSelectedRoleId(id);
+                  const found = roles.find((r) => r.id === id);
+                  if (found) setFallbackBaseRole(found.baseRole);
+                }}
+              >
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                    {!r.isSystem ? ` (${r.baseRole})` : ''}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <select
+                className={inputCls}
+                value={fallbackBaseRole}
+                disabled={isSelf}
+                onChange={(e) => setFallbackBaseRole(e.target.value as 'admin' | 'therapist' | 'parent')}
+              >
+                <option value="therapist">Therapist</option>
+                <option value="parent">Parent</option>
+                <option value="admin">Admin</option>
+              </select>
+            )}
+            {isSelf ? (
               <p className="mt-1 text-xs text-slate-500">You cannot change your own role.</p>
+            ) : (
+              <div className="mt-1.5 space-y-1">
+                {selectedRoleObj?.description && (
+                  <p className="text-xs text-slate-500">{selectedRoleObj.description}</p>
+                )}
+                {allowedModuleNames.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {allowedModuleNames.map((m) => (
+                      <span
+                        key={m}
+                        className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium capitalize text-emerald-700"
+                      >
+                        {m}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <p className="text-[11px] text-slate-400">
+                  Manage roles &amp; module permissions in{' '}
+                  <Link to="/admin/roles" className="font-medium text-primary hover:underline">
+                    Roles &amp; Permissions
+                  </Link>
+                  .
+                </p>
+              </div>
             )}
           </Field>
           <Field label="Title">
-            {activeRole === 'therapist' ? (
+            {activeBaseRole === 'therapist' ? (
               <div className="space-y-2">
                 <select
                   className={inputCls}
@@ -178,7 +247,7 @@ export default function UserFormPage() {
           <Field label="Mobile number">
             <input className={inputCls} value={mobileNumber} onChange={(e) => setMobileNumber(e.target.value)} />
           </Field>
-          {isEdit && activeRole === 'therapist' && (
+          {isEdit && activeBaseRole === 'therapist' && (
             <label className="flex items-center gap-2 text-sm text-slate-700">
               <input
                 type="checkbox"
@@ -199,7 +268,7 @@ export default function UserFormPage() {
               />
             </Field>
           )}
-          {activeRole === 'parent' && (
+          {activeBaseRole === 'parent' && (
             <Field label="Assigned children">
               <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-slate-300 p-2">
                 {children.length === 0 && <p className="text-xs text-slate-500">No children found</p>}

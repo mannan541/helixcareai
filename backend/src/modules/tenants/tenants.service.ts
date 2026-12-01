@@ -1,6 +1,7 @@
 import { pool, query, queryOne } from '../../config/database';
 import {
   ALL_MODULE_KEYS,
+  DEFAULT_ROLE_PERMISSIONS,
   sanitizeEnabledModules,
   type AppModuleKey,
 } from '../../config/modulesCatalog';
@@ -183,6 +184,27 @@ export async function registerClinic(data: {
       [tenant.id, emailNorm, passwordHash, data.adminFullName.trim()]
     );
     const adminUser = userRes.rows[0];
+
+    // Seed initial dynamic roles (Admin, Therapist, Parent) for this clinic
+    const seededRoles = [
+      { name: 'Admin', slug: 'admin', baseRole: 'admin', description: 'Full clinic administration access across all enabled modules.', permissions: DEFAULT_ROLE_PERMISSIONS.admin },
+      { name: 'Therapist', slug: 'therapist', baseRole: 'therapist', description: 'Clinical access to children, sessions, schedules, assessments, resources, analytics, reports, and AI assistant.', permissions: DEFAULT_ROLE_PERMISSIONS.therapist },
+      { name: 'Parent', slug: 'parent', baseRole: 'parent', description: 'Parent portal access to their children, sessions, schedule, resources, billing, reports, and AI assistant.', permissions: DEFAULT_ROLE_PERMISSIONS.parent },
+    ];
+    let adminRoleId: string | null = null;
+    for (const r of seededRoles) {
+      const roleRes = await client.query<{ id: string }>(
+        `INSERT INTO custom_roles (tenant_id, name, slug, description, is_system, base_role, permissions, created_by)
+         VALUES ($1, $2, $3, $4, true, $5, $6::jsonb, $7)
+         ON CONFLICT (tenant_id, slug) DO UPDATE SET base_role = EXCLUDED.base_role
+         RETURNING id`,
+        [tenant.id, r.name, r.slug, r.description, r.baseRole, JSON.stringify(r.permissions), adminUser.id]
+      );
+      if (r.slug === 'admin') adminRoleId = roleRes.rows[0]?.id ?? null;
+    }
+    if (adminRoleId) {
+      await client.query(`UPDATE users SET custom_role_id = $1 WHERE id = $2`, [adminRoleId, adminUser.id]);
+    }
 
     // Seed default clinic lookup options & appointment slots for this new tenant
     await client.query(

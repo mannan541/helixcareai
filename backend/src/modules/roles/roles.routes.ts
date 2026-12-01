@@ -24,6 +24,7 @@ router.post(
   validate([
     body('name').trim().isLength({ min: 2, max: 120 }).withMessage('Role name is required'),
     body('description').optional({ nullable: true }).isString(),
+    body('baseRole').optional().isIn(['admin', 'therapist', 'parent']),
     body('permissions').isObject().withMessage('Permissions map is required'),
   ]),
   asyncHandler(rolesController.createRole)
@@ -35,6 +36,7 @@ router.patch(
     param('id').isUUID(),
     body('name').optional().trim().isLength({ min: 2, max: 120 }),
     body('description').optional({ nullable: true }).isString(),
+    body('baseRole').optional().isIn(['admin', 'therapist', 'parent']),
     body('permissions').optional().isObject(),
   ]),
   asyncHandler(rolesController.updateRole)

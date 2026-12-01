@@ -7,12 +7,15 @@ export type AppModuleItem = {
   enabledForClinic: boolean;
 };
 
+export type BaseRoleType = 'admin' | 'therapist' | 'parent';
+
 export type CustomRoleItem = {
   id: string;
   name: string;
   slug: string;
   description: string | null;
   isSystem: boolean;
+  baseRole: BaseRoleType;
   permissions: Record<string, boolean>;
   assignedUsers: Array<{
     id: string;
@@ -37,6 +40,7 @@ export async function listRoles(): Promise<CustomRoleItem[]> {
 export async function createRole(input: {
   name: string;
   description?: string | null;
+  baseRole?: BaseRoleType;
   permissions: Record<string, boolean>;
 }): Promise<CustomRoleItem> {
   const { data } = await api.post('/api/roles', input);
@@ -48,6 +52,7 @@ export async function updateRole(
   input: {
     name?: string;
     description?: string | null;
+    baseRole?: BaseRoleType;
     permissions?: Record<string, boolean>;
   }
 ): Promise<CustomRoleItem> {

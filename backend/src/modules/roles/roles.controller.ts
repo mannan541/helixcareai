@@ -21,6 +21,7 @@ export async function listRoles(_req: Request, res: Response): Promise<void> {
       slug: r.slug,
       description: r.description,
       isSystem: r.is_system,
+      baseRole: r.base_role,
       permissions: r.permissions,
       assignedUsers: r.assigned_users.map((u) => ({
         id: u.id,
@@ -35,17 +36,18 @@ export async function listRoles(_req: Request, res: Response): Promise<void> {
 }
 
 export async function createRole(req: Request, res: Response): Promise<void> {
-  const { name, description, permissions } = req.body as {
+  const { name, description, baseRole, permissions } = req.body as {
     name: string;
     description?: string | null;
+    baseRole?: rolesService.BaseRoleType;
     permissions: Record<string, unknown>;
   };
-  const role = await rolesService.createRole(req.user!.userId, { name, description, permissions });
+  const role = await rolesService.createRole(req.user!.userId, { name, description, baseRole, permissions });
   await auditService
     .log({
       action: 'custom_role_created',
       adminId: req.user!.userId,
-      details: { roleId: role.id, name: role.name, permissions: role.permissions },
+      details: { roleId: role.id, name: role.name, baseRole: role.base_role, permissions: role.permissions },
     })
     .catch(() => {});
   res.status(201).json({
@@ -55,6 +57,7 @@ export async function createRole(req: Request, res: Response): Promise<void> {
       slug: role.slug,
       description: role.description,
       isSystem: role.is_system,
+      baseRole: role.base_role,
       permissions: role.permissions,
       assignedUsers: [],
       createdAt: role.created_at,
@@ -65,12 +68,13 @@ export async function createRole(req: Request, res: Response): Promise<void> {
 
 export async function updateRole(req: Request, res: Response): Promise<void> {
   const id = String(req.params.id);
-  const { name, description, permissions } = req.body as {
+  const { name, description, baseRole, permissions } = req.body as {
     name?: string;
     description?: string | null;
+    baseRole?: rolesService.BaseRoleType;
     permissions?: Record<string, unknown>;
   };
-  const updated = await rolesService.updateRole(id, { name, description, permissions });
+  const updated = await rolesService.updateRole(id, { name, description, baseRole, permissions });
   if (!updated) {
     res.status(404).json({ error: 'Role not found' });
     return;
@@ -79,7 +83,7 @@ export async function updateRole(req: Request, res: Response): Promise<void> {
     .log({
       action: 'custom_role_updated',
       adminId: req.user!.userId,
-      details: { roleId: updated.id, name: updated.name, permissions: updated.permissions },
+      details: { roleId: updated.id, name: updated.name, baseRole: updated.base_role, permissions: updated.permissions },
     })
     .catch(() => {});
   res.json({
@@ -89,6 +93,7 @@ export async function updateRole(req: Request, res: Response): Promise<void> {
       slug: updated.slug,
       description: updated.description,
       isSystem: updated.is_system,
+      baseRole: updated.base_role,
       permissions: updated.permissions,
       updatedAt: updated.updated_at,
     },
