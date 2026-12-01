@@ -69,6 +69,10 @@ export type SuperAdminTenantItem = {
   planName: string | null;
   priceMonthlyCents: number | null;
   trialEndsAt: string | null;
+  accessExpiresAt: string | null;
+  bandwidthLimitMb: number | null;
+  customBandwidthLimitMb: number | null;
+  enabledModules: string[] | null;
   contactEmail: string | null;
   contactPhone: string | null;
   currency: string;
@@ -80,6 +84,8 @@ export type SuperAdminTenantItem = {
     usersCount: number;
     sessionsCount: number;
     aiQueriesThisMonth: number;
+    bandwidthBytesThisMonth: number;
+    bandwidthUsedMb: number;
   };
 };
 
@@ -102,6 +108,10 @@ export async function createSuperAdminTenant(input: {
   planSlug?: string;
   currency?: string;
   status?: 'trial' | 'active';
+  enabledModules?: string[] | null;
+  accessExpiresAt?: string | null;
+  accessDurationDays?: number | null;
+  bandwidthLimitMb?: number | null;
 }) {
   const { data } = await api.post('/api/super-admin/tenants', input);
   return data;
@@ -114,6 +124,10 @@ export async function updateSuperAdminTenant(
     status: 'trial' | 'active' | 'past_due' | 'suspended' | 'cancelled';
     planId: string | null;
     currency: string;
+    enabledModules: string[] | null;
+    accessExpiresAt: string | null;
+    accessDurationDays: number | null;
+    bandwidthLimitMb: number | null;
   }>
 ) {
   const { data } = await api.patch(`/api/super-admin/tenants/${id}`, input);

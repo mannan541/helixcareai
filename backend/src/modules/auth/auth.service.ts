@@ -50,22 +50,40 @@ export async function userCanAccess(userId: string): Promise<boolean> {
   return row != null;
 }
 
-/** Returns active user's tenant & role context for auth middleware, or null if deleted/disabled. */
+/** Returns active user's tenant, RBAC, time-limit & bandwidth context for auth middleware, or null if deleted/disabled. */
 export async function getUserAccessContext(userId: string): Promise<{
   userId: string;
   tenantId: string;
   role: string;
   tenantStatus: string;
+  accessExpiresAt: string | null;
+  enabledModules: unknown;
+  bandwidthLimitMb: number | null;
+  customRoleId: string | null;
+  customRoleName: string | null;
+  customRolePermissions: Record<string, unknown> | null;
 } | null> {
   const row = await queryOne<{
     id: string;
     tenant_id: string;
     role: string;
+    custom_role_id: string | null;
     tenant_status: string | null;
+    access_expires_at: string | null;
+    enabled_modules: unknown;
+    bandwidth_limit_mb: number | null;
+    plan_bandwidth_mb: number | null;
+    custom_role_name: string | null;
+    custom_role_permissions: Record<string, unknown> | null;
   }>(
-    `SELECT u.id, u.tenant_id, u.role, t.status AS tenant_status
+    `SELECT u.id, u.tenant_id, u.role, u.custom_role_id,
+            t.status AS tenant_status, t.access_expires_at, t.enabled_modules, t.bandwidth_limit_mb,
+            p.max_bandwidth_mb AS plan_bandwidth_mb,
+            cr.name AS custom_role_name, cr.permissions AS custom_role_permissions
      FROM users u
      LEFT JOIN tenants t ON t.id = u.tenant_id
+     LEFT JOIN saas_plans p ON p.id = t.plan_id
+     LEFT JOIN custom_roles cr ON cr.id = u.custom_role_id AND cr.tenant_id = u.tenant_id
      WHERE u.id = $1 AND u.deleted_at IS NULL AND u.disabled_at IS NULL`,
     [userId]
   );
@@ -75,6 +93,12 @@ export async function getUserAccessContext(userId: string): Promise<{
     tenantId: row.tenant_id,
     role: row.role,
     tenantStatus: row.tenant_status ?? 'active',
+    accessExpiresAt: row.access_expires_at,
+    enabledModules: row.enabled_modules,
+    bandwidthLimitMb: row.bandwidth_limit_mb ?? row.plan_bandwidth_mb ?? null,
+    customRoleId: row.custom_role_id,
+    customRoleName: row.custom_role_name,
+    customRolePermissions: row.custom_role_permissions,
   };
 }
 

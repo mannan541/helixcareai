@@ -5,33 +5,38 @@ import { getTenantOverride, setTenantOverride } from '../api/client';
 import { unreadCount as getUnreadCount } from '../api/notifications';
 import { ConfirmDialog } from './ui';
 
-function buildNav(role: string) {
-  const items = [
+type NavItem = { to: string; label: string; icon: string; module?: string };
+
+function buildNav(role: string, permissions?: Record<string, boolean>) {
+  const items: NavItem[] = [
     { to: '/dashboard', label: 'Dashboard', icon: '📊' },
-    { to: '/children', label: 'Children', icon: '🧒' },
+    { to: '/children', label: 'Children', icon: '🧒', module: 'children' },
   ];
   if (role === 'super_admin') {
     items.unshift({ to: '/super-admin', label: 'Platform Admin', icon: '🌐' });
   }
   if (role === 'admin' || role === 'super_admin') {
-    items.push({ to: '/admin/users', label: 'Users', icon: '👥' });
-    items.push({ to: '/assessments/admin', label: 'Assessments', icon: '📊' });
-    items.push({ to: '/billing/admin', label: 'Billing', icon: '💳' });
-    items.push({ to: '/analytics/therapist', label: 'Therapist Analytics', icon: '📈' });
-    items.push({ to: '/resources', label: 'Resource Library', icon: '📚' });
-    items.push({ to: '/admin/appointments', label: 'Appointments', icon: '📅' });
-    items.push({ to: '/admin/slots', label: 'Manage Slots', icon: '🕒' });
+    items.push({ to: '/admin/users', label: 'Users', icon: '👥', module: 'users' });
+    items.push({ to: '/admin/roles', label: 'Roles & Permissions', icon: '🔐', module: 'roles' });
+    items.push({ to: '/assessments/admin', label: 'Assessments', icon: '📊', module: 'assessments' });
+    items.push({ to: '/billing/admin', label: 'Billing', icon: '💳', module: 'billing' });
+    items.push({ to: '/analytics/therapist', label: 'Therapist Analytics', icon: '📈', module: 'analytics' });
+    items.push({ to: '/resources', label: 'Resource Library', icon: '📚', module: 'resources' });
+    items.push({ to: '/admin/appointments', label: 'Appointments', icon: '📅', module: 'appointments' });
+    items.push({ to: '/admin/slots', label: 'Manage Slots', icon: '🕒', module: 'clinic_slots' });
     items.push({ to: '/admin/clinic-settings', label: 'Clinic Settings', icon: '⚙️' });
   } else if (role === 'therapist') {
-    items.push({ to: '/resources', label: 'Resource Library', icon: '📚' });
-    items.push({ to: '/schedule/therapist', label: 'My Schedule', icon: '📅' });
+    items.push({ to: '/resources', label: 'Resource Library', icon: '📚', module: 'resources' });
+    items.push({ to: '/schedule/therapist', label: 'My Schedule', icon: '📅', module: 'appointments' });
   } else {
-    items.push({ to: '/schedule/parent', label: 'My Schedule', icon: '📅' });
-    items.push({ to: '/billing/parent', label: 'Billing', icon: '💳' });
-    items.push({ to: '/appointments/book', label: 'Book Appointment', icon: '➕' });
+    items.push({ to: '/schedule/parent', label: 'My Schedule', icon: '📅', module: 'appointments' });
+    items.push({ to: '/billing/parent', label: 'Billing', icon: '💳', module: 'billing' });
+    items.push({ to: '/appointments/book', label: 'Book Appointment', icon: '➕', module: 'appointments' });
   }
-  items.push({ to: '/chat', label: 'AI Assistant', icon: '💬' });
-  return items;
+  items.push({ to: '/chat', label: 'AI Assistant', icon: '💬', module: 'ai_chat' });
+
+  if (role === 'super_admin' || !permissions) return items;
+  return items.filter((item) => !item.module || permissions[item.module] !== false);
 }
 
 export default function Layout() {
@@ -55,7 +60,7 @@ export default function Layout() {
 
   const nav = (
     <nav className="flex flex-col gap-1 p-3">
-      {buildNav(user.role).map((item) => (
+      {buildNav(user.role, user.permissions).map((item) => (
         <NavLink
           key={item.to}
           to={item.to}

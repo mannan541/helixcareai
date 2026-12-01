@@ -176,6 +176,11 @@ export default function ClinicSettingsPage() {
                 Trial ends on {new Date(tenant.trialEndsAt).toLocaleDateString()}
               </p>
             )}
+            {tenant.accessExpiresAt && (
+              <p className="mt-1 text-xs text-slate-600">
+                Access expires on <b>{new Date(tenant.accessExpiresAt).toLocaleDateString()}</b>
+              </p>
+            )}
             <div className="mt-4 space-y-3">
               <UsageBar label="Children" used={tenant.usage.childrenCount} max={tenant.plan?.maxChildren ?? null} />
               <UsageBar label="Therapists" used={tenant.usage.therapistsCount} max={tenant.plan?.maxTherapists ?? null} />
@@ -184,7 +189,27 @@ export default function ClinicSettingsPage() {
                 used={tenant.usage.aiQueriesThisMonth}
                 max={tenant.plan?.maxAiQueriesPerMonth ?? null}
               />
+              <UsageBar
+                label={`Data Bandwidth (MB, ${tenant.usage.periodMonth})`}
+                used={tenant.usage.bandwidthUsedMb ?? 0}
+                max={tenant.bandwidthLimitMb ?? null}
+              />
             </div>
+            {tenant.enabledModules && tenant.enabledModules.length > 0 && (
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <p className="text-xs font-semibold uppercase text-slate-500">Enabled Modules</p>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {tenant.enabledModules.map((m) => (
+                    <span
+                      key={m}
+                      className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium capitalize text-slate-700"
+                    >
+                      {m.replace('_', ' ')}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </Card>
 
           <Card className="p-5">

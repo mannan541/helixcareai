@@ -1,4 +1,9 @@
 import { pool, query, queryOne } from '../../config/database';
+import {
+  ALL_MODULE_KEYS,
+  sanitizeEnabledModules,
+  type AppModuleKey,
+} from '../../config/modulesCatalog';
 import * as authService from '../auth/auth.service';
 
 export type SaasPlanRow = {
@@ -26,6 +31,9 @@ export type TenantRow = {
   status: 'trial' | 'active' | 'past_due' | 'suspended' | 'cancelled';
   plan_id: string | null;
   trial_ends_at: string | null;
+  access_expires_at: string | null;
+  bandwidth_limit_mb: number | null;
+  enabled_modules: AppModuleKey[] | null;
   subscription_status: string;
   contact_email: string | null;
   contact_phone: string | null;
@@ -42,11 +50,13 @@ export type TenantWithStats = TenantRow & {
   plan_slug: string | null;
   plan_name: string | null;
   price_monthly_cents: number | null;
+  plan_bandwidth_mb: number | null;
   children_count: number;
   therapists_count: number;
   users_count: number;
   sessions_count: number;
   ai_queries_this_month: number;
+  bandwidth_bytes_this_month: number;
 };
 
 const DEFAULT_SLOTS: Array<[string, string, string]> = [
@@ -100,6 +110,10 @@ export async function registerClinic(data: {
   timezone?: string;
   contactPhone?: string;
   status?: 'trial' | 'active';
+  enabledModules?: string[] | null;
+  accessExpiresAt?: string | null;
+  accessDurationDays?: number | null;
+  bandwidthLimitMb?: number | null;
 }): Promise<{
   tenant: TenantRow;
   adminUser: { id: string; email: string; full_name: string; role: string; tenant_id: string };
@@ -126,6 +140,13 @@ export async function registerClinic(data: {
   const passwordHash = await authService.hashPassword(data.adminPassword);
   const status = data.status ?? 'trial';
   const trialEndsAt = status === 'trial' ? new Date(Date.now() + 14 * 86400000).toISOString() : null;
+  let accessExpiresAt = data.accessExpiresAt ?? null;
+  if (!accessExpiresAt && data.accessDurationDays && data.accessDurationDays > 0) {
+    accessExpiresAt = new Date(Date.now() + data.accessDurationDays * 86400000).toISOString();
+  }
+  const enabledModules = sanitizeEnabledModules(data.enabledModules);
+  const bandwidthLimitMb =
+    data.bandwidthLimitMb != null && data.bandwidthLimitMb > 0 ? Math.round(data.bandwidthLimitMb) : null;
   const currency = (data.currency || 'USD').toUpperCase().slice(0, 3);
   const timezone = data.timezone || 'UTC';
 
@@ -134,8 +155,8 @@ export async function registerClinic(data: {
     await client.query('BEGIN');
 
     const tenantRes = await client.query<TenantRow>(
-      `INSERT INTO tenants (name, slug, status, plan_id, trial_ends_at, subscription_status, contact_email, contact_phone, currency, timezone)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `INSERT INTO tenants (name, slug, status, plan_id, trial_ends_at, access_expires_at, bandwidth_limit_mb, enabled_modules, subscription_status, contact_email, contact_phone, currency, timezone)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13)
        RETURNING *`,
       [
         data.clinicName.trim(),
@@ -143,6 +164,9 @@ export async function registerClinic(data: {
         status,
         planId,
         trialEndsAt,
+        accessExpiresAt,
+        bandwidthLimitMb,
+        enabledModules ? JSON.stringify(enabledModules) : null,
         status === 'trial' ? 'trialing' : 'active',
         emailNorm,
         data.contactPhone?.trim() || null,
@@ -197,12 +221,13 @@ export async function getTenantDetailWithUsage(tenantId: string) {
       max_therapists: number | null;
       max_ai_queries_per_month: number | null;
       max_storage_mb: number | null;
+      max_bandwidth_mb: number | null;
       plan_features: Record<string, unknown> | null;
     }
   >(
     `SELECT t.*,
             p.slug AS plan_slug, p.name AS plan_name, p.price_monthly_cents,
-            p.max_children, p.max_therapists, p.max_ai_queries_per_month, p.max_storage_mb, p.features AS plan_features
+            p.max_children, p.max_therapists, p.max_ai_queries_per_month, p.max_storage_mb, p.max_bandwidth_mb, p.features AS plan_features
      FROM tenants t
      LEFT JOIN saas_plans p ON p.id = t.plan_id
      WHERE t.id = $1`,
@@ -217,15 +242,21 @@ export async function getTenantDetailWithUsage(tenantId: string) {
     parents_count: string;
     sessions_count: string;
     ai_queries_count: number | null;
+    bandwidth_bytes: string | null;
   }>(
     `SELECT
        (SELECT COUNT(*)::text FROM children WHERE tenant_id = $1 AND deleted_at IS NULL) AS children_count,
        (SELECT COUNT(*)::text FROM users WHERE tenant_id = $1 AND role = 'therapist' AND deleted_at IS NULL AND disabled_at IS NULL) AS therapists_count,
        (SELECT COUNT(*)::text FROM users WHERE tenant_id = $1 AND role = 'parent' AND deleted_at IS NULL AND disabled_at IS NULL) AS parents_count,
        (SELECT COUNT(*)::text FROM sessions WHERE tenant_id = $1 AND deleted_at IS NULL) AS sessions_count,
-       (SELECT ai_queries_count FROM tenant_usage WHERE tenant_id = $1 AND period_month = $2) AS ai_queries_count`,
+       (SELECT ai_queries_count FROM tenant_usage WHERE tenant_id = $1 AND period_month = $2) AS ai_queries_count,
+       (SELECT bandwidth_bytes::text FROM tenant_usage WHERE tenant_id = $1 AND period_month = $2) AS bandwidth_bytes`,
     [tenantId, period]
   );
+
+  const bandwidthBytes = parseInt(counts?.bandwidth_bytes ?? '0', 10) || 0;
+  const effectiveBandwidthLimitMb = tenant.bandwidth_limit_mb ?? tenant.max_bandwidth_mb ?? null;
+  const effectiveModules = sanitizeEnabledModules(tenant.enabled_modules) ?? ALL_MODULE_KEYS;
 
   return {
     id: tenant.id,
@@ -233,6 +264,9 @@ export async function getTenantDetailWithUsage(tenantId: string) {
     slug: tenant.slug,
     status: tenant.status,
     trialEndsAt: tenant.trial_ends_at,
+    accessExpiresAt: tenant.access_expires_at,
+    bandwidthLimitMb: effectiveBandwidthLimitMb,
+    enabledModules: effectiveModules,
     subscriptionStatus: tenant.subscription_status,
     contactEmail: tenant.contact_email,
     contactPhone: tenant.contact_phone,
@@ -252,6 +286,7 @@ export async function getTenantDetailWithUsage(tenantId: string) {
           maxTherapists: tenant.max_therapists,
           maxAiQueriesPerMonth: tenant.max_ai_queries_per_month,
           maxStorageMb: tenant.max_storage_mb,
+          maxBandwidthMb: effectiveBandwidthLimitMb,
           features: tenant.plan_features ?? {},
         }
       : null,
@@ -262,6 +297,8 @@ export async function getTenantDetailWithUsage(tenantId: string) {
       parentsCount: parseInt(counts?.parents_count ?? '0', 10),
       sessionsCount: parseInt(counts?.sessions_count ?? '0', 10),
       aiQueriesThisMonth: counts?.ai_queries_count ?? 0,
+      bandwidthBytesThisMonth: bandwidthBytes,
+      bandwidthUsedMb: Math.round((bandwidthBytes / (1024 * 1024)) * 100) / 100,
     },
   };
 }
@@ -368,20 +405,23 @@ export async function listAllTenants(opts: { search?: string; status?: string } 
       plan_slug: string | null;
       plan_name: string | null;
       price_monthly_cents: number | null;
+      plan_bandwidth_mb: number | null;
       children_count: string;
       therapists_count: string;
       users_count: string;
       sessions_count: string;
       ai_queries_this_month: string;
+      bandwidth_bytes_this_month: string;
     }
   >(
     `SELECT t.*,
-            p.slug AS plan_slug, p.name AS plan_name, p.price_monthly_cents,
+            p.slug AS plan_slug, p.name AS plan_name, p.price_monthly_cents, p.max_bandwidth_mb AS plan_bandwidth_mb,
             (SELECT COUNT(*)::text FROM children c WHERE c.tenant_id = t.id AND c.deleted_at IS NULL) AS children_count,
             (SELECT COUNT(*)::text FROM users u WHERE u.tenant_id = t.id AND u.role = 'therapist' AND u.deleted_at IS NULL) AS therapists_count,
             (SELECT COUNT(*)::text FROM users u WHERE u.tenant_id = t.id AND u.role <> 'super_admin' AND u.deleted_at IS NULL) AS users_count,
             (SELECT COUNT(*)::text FROM sessions s WHERE s.tenant_id = t.id AND s.deleted_at IS NULL) AS sessions_count,
-            COALESCE((SELECT tu.ai_queries_count FROM tenant_usage tu WHERE tu.tenant_id = t.id AND tu.period_month = $1), 0)::text AS ai_queries_this_month
+            COALESCE((SELECT tu.ai_queries_count FROM tenant_usage tu WHERE tu.tenant_id = t.id AND tu.period_month = $1), 0)::text AS ai_queries_this_month,
+            COALESCE((SELECT tu.bandwidth_bytes FROM tenant_usage tu WHERE tu.tenant_id = t.id AND tu.period_month = $1), 0)::text AS bandwidth_bytes_this_month
      FROM tenants t
      LEFT JOIN saas_plans p ON p.id = t.plan_id
      WHERE ${where.join(' AND ')}
@@ -396,6 +436,7 @@ export async function listAllTenants(opts: { search?: string; status?: string } 
     users_count: parseInt(r.users_count, 10),
     sessions_count: parseInt(r.sessions_count, 10),
     ai_queries_this_month: parseInt(r.ai_queries_this_month, 10),
+    bandwidth_bytes_this_month: parseInt(r.bandwidth_bytes_this_month, 10) || 0,
   }));
 }
 
@@ -406,30 +447,56 @@ export async function updateTenantBySuperAdmin(
     status: 'trial' | 'active' | 'past_due' | 'suspended' | 'cancelled';
     planId: string | null;
     trialEndsAt: string | null;
+    accessExpiresAt: string | null;
+    accessDurationDays: number | null;
+    bandwidthLimitMb: number | null;
+    enabledModules: string[] | null;
     currency: string;
     timezone: string;
   }>
 ): Promise<TenantRow | null> {
+  const sets: string[] = [];
+  const params: unknown[] = [id];
+  const push = (col: string, val: unknown, cast = '') => {
+    params.push(val);
+    sets.push(`${col} = $${params.length}${cast}`);
+  };
+
+  if (data.name !== undefined) push('name', data.name.trim());
+  if (data.status !== undefined) push('status', data.status);
+  if (data.planId !== undefined) push('plan_id', data.planId);
+  if (data.trialEndsAt !== undefined) push('trial_ends_at', data.trialEndsAt);
+  if (data.accessExpiresAt !== undefined) {
+    push('access_expires_at', data.accessExpiresAt);
+  } else if (data.accessDurationDays !== undefined) {
+    const exp =
+      data.accessDurationDays && data.accessDurationDays > 0
+        ? new Date(Date.now() + data.accessDurationDays * 86400000).toISOString()
+        : null;
+    push('access_expires_at', exp);
+  }
+  if (data.bandwidthLimitMb !== undefined) {
+    push(
+      'bandwidth_limit_mb',
+      data.bandwidthLimitMb != null && data.bandwidthLimitMb > 0 ? Math.round(data.bandwidthLimitMb) : null
+    );
+  }
+  if (data.enabledModules !== undefined) {
+    const sanitized = sanitizeEnabledModules(data.enabledModules);
+    push('enabled_modules', sanitized ? JSON.stringify(sanitized) : null, '::jsonb');
+  }
+  if (data.currency !== undefined) push('currency', data.currency.toUpperCase().slice(0, 3));
+  if (data.timezone !== undefined) push('timezone', data.timezone.trim());
+
+  if (sets.length === 0) {
+    return queryOne<TenantRow>('SELECT * FROM tenants WHERE id = $1 AND deleted_at IS NULL', [id]);
+  }
+
   const rows = await query<TenantRow>(
-    `UPDATE tenants SET
-       name = COALESCE($2, name),
-       status = COALESCE($3, status),
-       plan_id = COALESCE($4, plan_id),
-       trial_ends_at = COALESCE($5, trial_ends_at),
-       currency = COALESCE($6, currency),
-       timezone = COALESCE($7, timezone),
-       updated_at = NOW()
+    `UPDATE tenants SET ${sets.join(', ')}, updated_at = NOW()
      WHERE id = $1 AND deleted_at IS NULL
      RETURNING *`,
-    [
-      id,
-      data.name?.trim(),
-      data.status,
-      data.planId,
-      data.trialEndsAt,
-      data.currency ? data.currency.toUpperCase().slice(0, 3) : undefined,
-      data.timezone?.trim(),
-    ]
+    params
   );
   return rows[0] ?? null;
 }
