@@ -30,8 +30,8 @@ export async function getDashboardCounts(req: Request, res: Response): Promise<v
       (SELECT COUNT(*)::text FROM users WHERE tenant_id = $1 AND role <> 'super_admin' AND deleted_at IS NULL) AS total_users,
       (SELECT COUNT(*)::text FROM users WHERE tenant_id = $1 AND role <> 'super_admin' AND deleted_at IS NULL AND approved_at IS NULL) AS pending_users,
       (SELECT COUNT(*)::text FROM clinic_slots WHERE tenant_id = $1) AS clinic_slots,
-      (SELECT COUNT(*)::text FROM appointments WHERE tenant_id = $1 AND status = 'pending' AND deleted_at IS NULL) AS pending_appointments,
-      (SELECT COUNT(*)::text FROM appointments WHERE tenant_id = $1 AND deleted_at IS NULL) AS total_appointments`,
+      (SELECT COUNT(*)::text FROM appointments WHERE tenant_id = $1 AND status = 'pending') AS pending_appointments,
+      (SELECT COUNT(*)::text FROM appointments WHERE tenant_id = $1) AS total_appointments`,
     [tenantId]
   );
   if (!row) {
