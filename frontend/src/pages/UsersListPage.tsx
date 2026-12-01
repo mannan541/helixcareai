@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { listUsers, approveUser, disableUser, enableUser, deleteUser, updateUser } from '../api/admin';
 import type { User } from '../api/types';
 import { errorMessage } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import {
   Card,
   Spinner,
@@ -15,6 +16,7 @@ import {
 } from '../components/ui';
 
 export default function UsersListPage() {
+  const { user: currentUser } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const role = searchParams.get('role') ?? '';
@@ -181,7 +183,7 @@ export default function UsersListPage() {
                   >
                     Edit
                   </button>
-                  {u.role !== 'admin' &&
+                  {u.id !== currentUser?.id && (currentUser?.role === 'super_admin' || u.role !== 'admin') &&
                     (isDisabled ? (
                       <button
                         className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -197,7 +199,7 @@ export default function UsersListPage() {
                         Disable
                       </button>
                     ))}
-                  {u.role !== 'admin' && (
+                  {u.id !== currentUser?.id && (currentUser?.role === 'super_admin' || u.role !== 'admin') && (
                     <button
                       className="rounded-lg border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
                       onClick={() => setDeleteTarget(u)}
