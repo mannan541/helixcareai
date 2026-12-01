@@ -19,6 +19,7 @@ router.post(
     body('adminFullName').trim().notEmpty(),
     body('adminEmail').isEmail().normalizeEmail(),
     body('adminPassword').isLength({ min: 8 }),
+    body('contactPhone').optional({ nullable: true }).isString(),
     body('planSlug').optional().isString(),
     body('status').optional().isIn(['trial', 'active']),
     body('enabledModules').optional({ nullable: true }).isArray(),

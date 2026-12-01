@@ -105,6 +105,7 @@ export async function createSuperAdminTenant(input: {
   adminFullName: string;
   adminEmail: string;
   adminPassword: string;
+  contactPhone?: string;
   planSlug?: string;
   currency?: string;
   status?: 'trial' | 'active';

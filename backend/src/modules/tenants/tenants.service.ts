@@ -174,10 +174,10 @@ export async function registerClinic(data: {
     const tenant = tenantRes.rows[0];
 
     const userRes = await client.query<{ id: string; email: string; full_name: string; role: string; tenant_id: string }>(
-      `INSERT INTO users (tenant_id, email, password_hash, full_name, role, approved_at, is_active)
-       VALUES ($1, $2, $3, $4, 'admin', NOW(), true)
+      `INSERT INTO users (tenant_id, email, password_hash, full_name, role, mobile_number, approved_at, is_active)
+       VALUES ($1, $2, $3, $4, 'admin', $5, NOW(), true)
        RETURNING id, email, full_name, role, tenant_id`,
-      [tenant.id, emailNorm, passwordHash, data.adminFullName.trim()]
+      [tenant.id, emailNorm, passwordHash, data.adminFullName.trim(), data.contactPhone?.trim() || null]
     );
     const adminUser = userRes.rows[0];
 
