@@ -9,6 +9,9 @@ export type TenantSummary = {
   timezone: string;
   logoUrl?: string | null;
   primaryColor?: string | null;
+  accessExpiresAt?: string | null;
+  bandwidthLimitMb?: number | null;
+  enabledModules?: string[] | null;
   planSlug?: string | null;
   planName?: string | null;
 };
@@ -44,6 +47,7 @@ export type TenantDetail = TenantSummary & {
     maxTherapists: number | null;
     maxAiQueriesPerMonth: number | null;
     maxStorageMb: number | null;
+    maxBandwidthMb?: number | null;
     features: Record<string, unknown>;
   } | null;
   usage: {
@@ -53,6 +57,8 @@ export type TenantDetail = TenantSummary & {
     parentsCount: number;
     sessionsCount: number;
     aiQueriesThisMonth: number;
+    bandwidthBytesThisMonth?: number;
+    bandwidthUsedMb?: number;
   };
 };
 
@@ -62,6 +68,9 @@ export type User = {
   email: string;
   fullName: string;
   role: Role;
+  customRoleId?: string | null;
+  customRoleName?: string | null;
+  permissions?: Record<string, boolean>;
   title?: string | null;
   mobileNumber?: string | null;
   showMobileToParents?: boolean;

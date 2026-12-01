@@ -21,6 +21,10 @@ router.post(
     body('adminPassword').isLength({ min: 8 }),
     body('planSlug').optional().isString(),
     body('status').optional().isIn(['trial', 'active']),
+    body('enabledModules').optional({ nullable: true }).isArray(),
+    body('accessExpiresAt').optional({ nullable: true }).isISO8601(),
+    body('accessDurationDays').optional({ nullable: true }).isInt({ min: 1 }),
+    body('bandwidthLimitMb').optional({ nullable: true }).isInt({ min: 1 }),
   ]),
   asyncHandler(tenantsController.superAdminCreateTenant)
 );
@@ -31,6 +35,10 @@ router.patch(
     body('status').optional().isIn(['trial', 'active', 'past_due', 'suspended', 'cancelled']),
     body('planId').optional({ nullable: true }).isUUID(),
     body('currency').optional().isLength({ min: 3, max: 3 }),
+    body('enabledModules').optional({ nullable: true }).isArray(),
+    body('accessExpiresAt').optional({ nullable: true }).isISO8601(),
+    body('accessDurationDays').optional({ nullable: true }).isInt({ min: 1 }),
+    body('bandwidthLimitMb').optional({ nullable: true }).isInt({ min: 1 }),
   ]),
   asyncHandler(tenantsController.superAdminUpdateTenant)
 );
