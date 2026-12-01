@@ -32,6 +32,7 @@ export default function SuperAdminPage() {
   const [adminFullName, setAdminFullName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
   const [planSlug, setPlanSlug] = useState('growth');
   const [currency, setCurrency] = useState('USD');
   const [createModules, setCreateModules] = useState<string[]>([]);
@@ -137,6 +138,7 @@ export default function SuperAdminPage() {
         adminFullName: adminFullName.trim(),
         adminEmail: adminEmail.trim(),
         adminPassword,
+        contactPhone: contactPhone.trim() || undefined,
         planSlug,
         currency,
         status: 'active',
@@ -149,6 +151,7 @@ export default function SuperAdminPage() {
       setAdminFullName('');
       setAdminEmail('');
       setAdminPassword('');
+      setContactPhone('');
       setCreateDurationDays('');
       setCreateBandwidthMb('');
       setCreateModules(allModules.map((m) => m.key));
@@ -240,6 +243,15 @@ export default function SuperAdminPage() {
               </Field>
               <Field label="Admin Email" required>
                 <input type="email" className={inputCls} value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} required />
+              </Field>
+              <Field label="Phone Number">
+                <input
+                  type="tel"
+                  className={inputCls}
+                  placeholder="+971 50 123 4567"
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value)}
+                />
               </Field>
               <Field label="Initial Password (min 8 chars)" required>
                 <input type="password" className={inputCls} value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} minLength={8} required />
@@ -455,7 +467,8 @@ export default function SuperAdminPage() {
                     <td className="py-3 pr-3">
                       <p className="font-semibold text-slate-900">{t.name}</p>
                       <p className="text-xs text-slate-500">
-                        /{t.slug} · {t.contactEmail || 'no email'} · {t.currency}
+                        /{t.slug} · {t.contactEmail || 'no email'}
+                        {t.contactPhone ? ` · ${t.contactPhone}` : ''} · {t.currency}
                       </p>
                     </td>
                     <td className="py-3 pr-3">
