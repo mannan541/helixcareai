@@ -142,7 +142,10 @@ export default function UsersListPage() {
                       {u.title && <span className="ml-1 text-sm font-normal text-slate-500">({u.title})</span>}
                     </p>
                     <p className="text-xs text-slate-500">
-                      {u.email} • <span className="capitalize">{u.role}</span>
+                      {u.email} • <span className="capitalize font-medium text-slate-700">{u.customRoleName || u.role}</span>
+                      {u.customRoleName && u.customRoleName.toLowerCase() !== u.role.toLowerCase() && (
+                        <span className="ml-1 capitalize text-slate-400">({u.role})</span>
+                      )}
                       {isPending && <span className="ml-1 font-semibold text-amber-600">• pending approval</span>}
                       {isDisabled && <span className="ml-1 font-semibold text-red-600">• disabled</span>}
                     </p>
