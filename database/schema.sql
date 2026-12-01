@@ -1091,3 +1091,20 @@ WHERE u.tenant_id = cr.tenant_id
   AND u.role = cr.slug
   AND u.role IN ('admin', 'therapist', 'parent')
   AND u.custom_role_id IS NULL;
+
+-- Tenant-scoped unique email: same email allowed across different tenants (Migration 004)
+DO $$
+DECLARE
+  c_name TEXT;
+BEGIN
+  SELECT conname INTO c_name
+  FROM pg_constraint
+  WHERE conrelid = 'users'::regclass
+    AND contype = 'u'
+    AND pg_get_constraintdef(oid) LIKE '%(email)%';
+  IF c_name IS NOT NULL THEN
+    EXECUTE format('ALTER TABLE users DROP CONSTRAINT %I', c_name);
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_tenant_email
+  ON users(tenant_id, LOWER(email));

@@ -120,10 +120,6 @@ export async function registerClinic(data: {
   adminUser: { id: string; email: string; full_name: string; role: string; tenant_id: string };
 }> {
   const emailNorm = data.adminEmail.toLowerCase().trim();
-  const existingUser = await authService.findUserByEmail(emailNorm);
-  if (existingUser) {
-    throw Object.assign(new Error('An account with this email already exists'), { statusCode: 409 });
-  }
 
   let slug = data.clinicSlug ? slugifyClinicName(data.clinicSlug) : slugifyClinicName(data.clinicName);
   const existingSlug = await queryOne<{ id: string }>('SELECT id FROM tenants WHERE slug = $1', [slug]);

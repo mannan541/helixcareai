@@ -33,14 +33,39 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
-/** Find user by email for login; returns user even if deleted/disabled so we can return the right error. */
-export async function findUserByEmail(email: string): Promise<UserRow | null> {
+/** Find user by email in a specific tenant (enforces one account per email per tenant). */
+export async function findUserByEmailInTenant(email: string, tenantId: string = getTenantId()): Promise<UserRow | null> {
   return queryOne<UserRow>(
     `SELECT id, tenant_id, email, password_hash, full_name, role, title, approved_at, deleted_at, disabled_at, is_active,
      COALESCE(mobile_number, NULL) AS mobile_number, COALESCE(show_mobile_to_parents, false) AS show_mobile_to_parents
-     FROM users WHERE email = $1`,
+     FROM users WHERE LOWER(email) = $1 AND tenant_id = $2`,
+    [email.toLowerCase().trim(), tenantId]
+  );
+}
+
+export type UserWithTenantRow = UserRow & {
+  tenant_name: string | null;
+  tenant_slug: string | null;
+};
+
+/** Find all user accounts across tenants matching an email (for multi-tenant login). */
+export async function findUsersByEmail(email: string): Promise<UserWithTenantRow[]> {
+  return query<UserWithTenantRow>(
+    `SELECT u.id, u.tenant_id, u.email, u.password_hash, u.full_name, u.role, u.title, u.approved_at, u.deleted_at, u.disabled_at, u.is_active,
+            COALESCE(u.mobile_number, NULL) AS mobile_number, COALESCE(u.show_mobile_to_parents, false) AS show_mobile_to_parents,
+            t.name AS tenant_name, t.slug AS tenant_slug
+     FROM users u
+     LEFT JOIN tenants t ON t.id = u.tenant_id
+     WHERE LOWER(u.email) = $1
+     ORDER BY u.created_at ASC`,
     [email.toLowerCase().trim()]
   );
+}
+
+/** Find user by email (legacy helper; returns first match). */
+export async function findUserByEmail(email: string): Promise<UserRow | null> {
+  const rows = await findUsersByEmail(email);
+  return rows[0] ?? null;
 }
 
 /** Returns true if user exists and is not deleted and not disabled (for auth middleware). */

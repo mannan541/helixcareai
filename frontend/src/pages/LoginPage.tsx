@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import type { TenantLoginOption } from '../api/auth';
 import { errorMessage } from '../api/client';
 import { Field, inputCls, btnPrimary, ErrorMessage } from '../components/ui';
 
@@ -10,21 +11,30 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [tenantOptions, setTenantOptions] = useState<TenantLoginOption[] | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const performLogin = async (tenantId?: string) => {
     setError('');
     setBusy(true);
     try {
-      await login(email.trim(), password);
+      const res = await login(email.trim(), password, tenantId);
+      if (res.requiresTenantSelection && res.tenants?.length) {
+        setTenantOptions(res.tenants);
+        return;
+      }
       navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    await performLogin();
   };
 
   return (
@@ -36,6 +46,39 @@ export default function LoginPage() {
           <p className="mt-1 text-sm text-slate-500">Sign in to your account</p>
         </div>
         {error && <div className="mb-4"><ErrorMessage error={error} /></div>}
+        {tenantOptions ? (
+          <div className="space-y-3">
+            <p className="text-sm text-slate-600">
+              Your email is linked to multiple clinics. Choose which clinic workspace to sign into:
+            </p>
+            <div className="space-y-2">
+              {tenantOptions.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => performLogin(t.id)}
+                  className="flex w-full items-center justify-between rounded-xl border border-slate-200 px-4 py-3 text-left transition hover:border-primary hover:bg-primary-light/30"
+                >
+                  <div>
+                    <p className="font-semibold text-slate-900">{t.name}</p>
+                    <p className="text-xs text-slate-500">/{t.slug}</p>
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium capitalize text-slate-700">
+                    {t.role.replace('_', ' ')}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="w-full text-center text-xs font-medium text-slate-500 hover:underline"
+              onClick={() => setTenantOptions(null)}
+            >
+              ← Back to sign in
+            </button>
+          </div>
+        ) : (
         <form onSubmit={submit} className="space-y-4">
           <Field label="Email" required>
             <input
@@ -85,6 +128,7 @@ export default function LoginPage() {
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
+        )}
         <p className="mt-4 text-center text-sm text-slate-600">
           Don't have an account? <Link to="/register" className="font-semibold text-primary hover:underline">Create one</Link>
         </p>

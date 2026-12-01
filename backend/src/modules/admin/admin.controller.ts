@@ -78,12 +78,8 @@ export async function createUser(req: Request, res: Response): Promise<void> {
   if (role === 'therapist') {
     await enforceTherapistQuota(tenantId);
   }
-  const existing = await authService.findUserByEmail(email);
+  const existing = await authService.findUserByEmailInTenant(email, tenantId);
   if (existing) {
-    if (existing.tenant_id !== tenantId) {
-      res.status(409).json({ error: 'Email is already registered with another clinic' });
-      return;
-    }
     // If this email belongs to a user that is not currently active (disabled or soft-deleted), reactivate them instead of failing.
     if (!existing.is_active || existing.deleted_at || existing.disabled_at) {
       await authService.reactivateUserForSignup(existing.id);
@@ -325,6 +321,10 @@ export async function disableUser(req: Request, res: Response): Promise<void> {
     res.status(404).json({ error: 'User not found' });
     return;
   }
+  if (user.role === 'super_admin') {
+    res.status(403).json({ error: 'Cannot disable a platform super admin account' });
+    return;
+  }
   const updated = await authService.disableUser(id);
   if (!updated) {
     res.status(400).json({ error: 'User is already disabled or not found' });
@@ -390,6 +390,10 @@ export async function deleteUser(req: Request, res: Response): Promise<void> {
   const user = await authService.findUserById(id);
   if (!user) {
     res.status(404).json({ error: 'User not found' });
+    return;
+  }
+  if (user.role === 'super_admin') {
+    res.status(403).json({ error: 'Cannot delete a platform super admin account' });
     return;
   }
   const updated = await authService.deleteUser(id, req.user!.userId);

@@ -100,7 +100,7 @@ export async function register(req: Request, res: Response): Promise<void> {
     }
     targetTenantId = tenant.id;
   }
-  const existing = await authService.findUserByEmail(email);
+  const existing = await authService.findUserByEmailInTenant(email, targetTenantId);
   if (existing) {
     // If the email belongs to a user that is not currently active (disabled or soft-deleted), reactivate that account instead of failing.
     if (!existing.is_active || existing.deleted_at || existing.disabled_at) {
@@ -145,23 +145,61 @@ export async function register(req: Request, res: Response): Promise<void> {
 }
 
 export async function login(req: Request, res: Response): Promise<void> {
-  const { email, password } = req.body as { email: string; password: string };
-  const user = await authService.findUserByEmail(email);
-  if (!user) {
+  const { email, password, tenantId: requestedTenantId, clinicSlug } = req.body as {
+    email: string;
+    password: string;
+    tenantId?: string;
+    clinicSlug?: string;
+  };
+  let candidates = await authService.findUsersByEmail(email);
+  if (requestedTenantId) {
+    candidates = candidates.filter((u) => u.tenant_id === requestedTenantId);
+  } else if (clinicSlug && clinicSlug.trim()) {
+    const slugNorm = clinicSlug.trim().toLowerCase();
+    candidates = candidates.filter((u) => (u.tenant_slug ?? '').toLowerCase() === slugNorm);
+  }
+
+  if (candidates.length === 0) {
     res.status(401).json({ error: 'Invalid email or password' });
     return;
   }
-  if (user.deleted_at) {
+
+  // Filter out soft-deleted accounts unless all are deleted
+  const nonDeleted = candidates.filter((u) => !u.deleted_at);
+  if (nonDeleted.length === 0) {
     res.status(401).json({ error: 'Invalid email or password' });
     return;
   }
+
+  // Verify password against matching accounts
+  const matched: authService.UserWithTenantRow[] = [];
+  for (const c of nonDeleted) {
+    const ok = await authService.verifyPassword(password, c.password_hash);
+    if (ok) matched.push(c);
+  }
+
+  if (matched.length === 0) {
+    res.status(401).json({ error: 'Invalid email or password' });
+    return;
+  }
+
+  // If this email + password matches multiple clinics, ask the user which clinic to sign into
+  if (matched.length > 1) {
+    res.json({
+      requiresTenantSelection: true,
+      tenants: matched.map((m) => ({
+        id: m.tenant_id,
+        name: m.tenant_name || 'Clinic',
+        slug: m.tenant_slug || 'default',
+        role: m.role,
+      })),
+    });
+    return;
+  }
+
+  const user = matched[0];
   if (user.disabled_at) {
     res.status(403).json({ error: 'Your account has been disabled. Contact support.' });
-    return;
-  }
-  const valid = await authService.verifyPassword(password, user.password_hash);
-  if (!valid) {
-    res.status(401).json({ error: 'Invalid email or password' });
     return;
   }
   if (!user.approved_at) {

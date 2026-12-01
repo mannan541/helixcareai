@@ -1,8 +1,23 @@
 import { api } from './client';
 import type { TenantSummary, User } from './types';
 
-export async function login(email: string, password: string): Promise<{ user: User; tenant?: TenantSummary; token: string }> {
-  const { data } = await api.post('/api/auth/login', { email, password });
+export type TenantLoginOption = {
+  id: string;
+  name: string;
+  slug: string;
+  role: string;
+};
+
+export type LoginResult =
+  | { requiresTenantSelection?: false; user: User; tenant?: TenantSummary; token: string }
+  | { requiresTenantSelection: true; tenants: TenantLoginOption[] };
+
+export async function login(email: string, password: string, tenantId?: string): Promise<LoginResult> {
+  const { data } = await api.post('/api/auth/login', {
+    email,
+    password,
+    ...(tenantId ? { tenantId } : {}),
+  });
   return data;
 }
 
