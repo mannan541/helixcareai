@@ -1000,3 +1000,38 @@ EXCEPTION WHEN undefined_object THEN NULL;
 END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_tenant_invoice_number
   ON invoices(tenant_id, invoice_number);
+
+-- ============================================================================
+-- RBAC, SELECTIVE MODULES, TIME & BANDWIDTH LIMITS (Migration 002)
+-- ============================================================================
+DO $$ BEGIN ALTER TABLE tenants ADD COLUMN enabled_modules JSONB; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE tenants ADD COLUMN access_expires_at TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE tenants ADD COLUMN bandwidth_limit_mb INTEGER CHECK (bandwidth_limit_mb IS NULL OR bandwidth_limit_mb > 0); EXCEPTION WHEN duplicate_column THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE saas_plans ADD COLUMN max_bandwidth_mb INTEGER; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE saas_plans ADD COLUMN default_modules JSONB; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE tenant_usage ADD COLUMN bandwidth_bytes BIGINT NOT NULL DEFAULT 0; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
+
+CREATE TABLE IF NOT EXISTS custom_roles (
+  id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  tenant_id   UUID NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001' REFERENCES tenants(id) ON DELETE CASCADE,
+  name        VARCHAR(120) NOT NULL,
+  slug        VARCHAR(120) NOT NULL,
+  description TEXT,
+  is_system   BOOLEAN NOT NULL DEFAULT false,
+  permissions JSONB NOT NULL DEFAULT '{}',
+  created_by  UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(tenant_id, slug)
+);
+CREATE INDEX IF NOT EXISTS idx_custom_roles_tenant_id ON custom_roles(tenant_id);
+DROP TRIGGER IF EXISTS custom_roles_updated_at ON custom_roles;
+CREATE TRIGGER custom_roles_updated_at BEFORE UPDATE ON custom_roles
+  FOR EACH ROW EXECUTE PROCEDURE set_updated_at();
+
+DO $$
+BEGIN
+  ALTER TABLE users ADD COLUMN custom_role_id UUID REFERENCES custom_roles(id) ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_users_custom_role_id ON users(custom_role_id);

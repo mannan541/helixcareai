@@ -171,6 +171,10 @@ export async function superAdminListTenants(req: Request, res: Response): Promis
       planName: t.plan_name,
       priceMonthlyCents: t.price_monthly_cents,
       trialEndsAt: t.trial_ends_at,
+      accessExpiresAt: t.access_expires_at,
+      bandwidthLimitMb: t.bandwidth_limit_mb ?? t.plan_bandwidth_mb ?? null,
+      customBandwidthLimitMb: t.bandwidth_limit_mb,
+      enabledModules: t.enabled_modules,
       contactEmail: t.contact_email,
       contactPhone: t.contact_phone,
       currency: t.currency,
@@ -182,6 +186,8 @@ export async function superAdminListTenants(req: Request, res: Response): Promis
         usersCount: t.users_count,
         sessionsCount: t.sessions_count,
         aiQueriesThisMonth: t.ai_queries_this_month,
+        bandwidthBytesThisMonth: t.bandwidth_bytes_this_month,
+        bandwidthUsedMb: Math.round((t.bandwidth_bytes_this_month / (1024 * 1024)) * 100) / 100,
       },
     })),
   });
@@ -199,6 +205,10 @@ export async function superAdminCreateTenant(req: Request, res: Response): Promi
     timezone,
     contactPhone,
     status,
+    enabledModules,
+    accessExpiresAt,
+    accessDurationDays,
+    bandwidthLimitMb,
   } = req.body as {
     clinicName: string;
     clinicSlug?: string;
@@ -210,6 +220,10 @@ export async function superAdminCreateTenant(req: Request, res: Response): Promi
     timezone?: string;
     contactPhone?: string;
     status?: 'trial' | 'active';
+    enabledModules?: string[] | null;
+    accessExpiresAt?: string | null;
+    accessDurationDays?: number | null;
+    bandwidthLimitMb?: number | null;
   };
 
   const { tenant, adminUser } = await tenantsService.registerClinic({
@@ -223,6 +237,10 @@ export async function superAdminCreateTenant(req: Request, res: Response): Promi
     timezone,
     contactPhone,
     status: status ?? 'active',
+    enabledModules,
+    accessExpiresAt,
+    accessDurationDays,
+    bandwidthLimitMb,
   });
 
   res.status(201).json({
@@ -232,6 +250,9 @@ export async function superAdminCreateTenant(req: Request, res: Response): Promi
       slug: tenant.slug,
       status: tenant.status,
       currency: tenant.currency,
+      enabledModules: tenant.enabled_modules,
+      accessExpiresAt: tenant.access_expires_at,
+      bandwidthLimitMb: tenant.bandwidth_limit_mb,
     },
     adminUser: {
       id: adminUser.id,
@@ -243,11 +264,26 @@ export async function superAdminCreateTenant(req: Request, res: Response): Promi
 
 export async function superAdminUpdateTenant(req: Request, res: Response): Promise<void> {
   const id = String(req.params.id);
-  const { name, status, planId, trialEndsAt, currency, timezone } = req.body as {
+  const {
+    name,
+    status,
+    planId,
+    trialEndsAt,
+    accessExpiresAt,
+    accessDurationDays,
+    bandwidthLimitMb,
+    enabledModules,
+    currency,
+    timezone,
+  } = req.body as {
     name?: string;
     status?: 'trial' | 'active' | 'past_due' | 'suspended' | 'cancelled';
     planId?: string | null;
     trialEndsAt?: string | null;
+    accessExpiresAt?: string | null;
+    accessDurationDays?: number | null;
+    bandwidthLimitMb?: number | null;
+    enabledModules?: string[] | null;
     currency?: string;
     timezone?: string;
   };
@@ -256,6 +292,10 @@ export async function superAdminUpdateTenant(req: Request, res: Response): Promi
     status,
     planId,
     trialEndsAt,
+    accessExpiresAt,
+    accessDurationDays,
+    bandwidthLimitMb,
+    enabledModules,
     currency,
     timezone,
   });

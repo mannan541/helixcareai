@@ -1,6 +1,10 @@
 import { Request, Response } from 'express';
 import { queryOne } from '../../config/database';
 import { DEFAULT_TENANT_ID } from '../../config/tenantContext';
+import {
+  computeEffectivePermissions,
+  sanitizeEnabledModules,
+} from '../../config/modulesCatalog';
 import * as authService from './auth.service';
 import { signToken } from './auth.service';
 import * as childrenService from '../children/children.service';
@@ -19,11 +23,16 @@ async function getTenantSummary(tenantId: string) {
     timezone: string;
     logo_url: string | null;
     primary_color: string | null;
+    access_expires_at: string | null;
+    bandwidth_limit_mb: number | null;
+    enabled_modules: unknown;
     plan_slug: string | null;
     plan_name: string | null;
+    plan_bandwidth_mb: number | null;
   }>(
     `SELECT t.id, t.name, t.slug, t.status, t.currency, t.timezone, t.logo_url, t.primary_color,
-            p.slug AS plan_slug, p.name AS plan_name
+            t.access_expires_at, t.bandwidth_limit_mb, t.enabled_modules,
+            p.slug AS plan_slug, p.name AS plan_name, p.max_bandwidth_mb AS plan_bandwidth_mb
      FROM tenants t
      LEFT JOIN saas_plans p ON p.id = t.plan_id
      WHERE t.id = $1`,
@@ -39,6 +48,9 @@ async function getTenantSummary(tenantId: string) {
     timezone: row.timezone,
     logoUrl: row.logo_url,
     primaryColor: row.primary_color,
+    accessExpiresAt: row.access_expires_at,
+    bandwidthLimitMb: row.bandwidth_limit_mb ?? row.plan_bandwidth_mb ?? null,
+    enabledModules: sanitizeEnabledModules(row.enabled_modules),
     planSlug: row.plan_slug,
     planName: row.plan_name,
   };
@@ -158,10 +170,25 @@ export async function login(req: Request, res: Response): Promise<void> {
   }
   const tenantId = user.tenant_id || DEFAULT_TENANT_ID;
   const tenant = await getTenantSummary(tenantId);
-  if (user.role !== 'super_admin' && tenant && (tenant.status === 'suspended' || tenant.status === 'cancelled')) {
-    res.status(403).json({ error: 'Your clinic account is currently suspended. Please contact support.' });
-    return;
+  if (user.role !== 'super_admin' && tenant) {
+    if (tenant.status === 'suspended' || tenant.status === 'cancelled') {
+      res.status(403).json({ error: 'Your clinic account is currently suspended. Please contact support.' });
+      return;
+    }
+    if (tenant.accessExpiresAt && new Date(tenant.accessExpiresAt).getTime() < Date.now()) {
+      res.status(403).json({
+        error: 'Your clinic access period has expired. Please renew your subscription or contact support.',
+        code: 'ACCESS_EXPIRED',
+      });
+      return;
+    }
   }
+  const accessCtx = await authService.getUserAccessContext(user.id);
+  const { permissions, enabledModules } = computeEffectivePermissions({
+    baseRole: user.role,
+    customRolePermissions: accessCtx?.customRolePermissions,
+    enabledModules: tenant?.enabledModules ?? null,
+  });
   const token = signToken({
     userId: user.id,
     email: user.email,
@@ -177,11 +204,14 @@ export async function login(req: Request, res: Response): Promise<void> {
       email: u.email,
       fullName: u.full_name,
       role: u.role,
+      customRoleId: accessCtx?.customRoleId ?? null,
+      customRoleName: accessCtx?.customRoleName ?? null,
+      permissions,
       title: u.title,
       mobileNumber: u.mobile_number ?? undefined,
       showMobileToParents: u.role === 'therapist' ? u.show_mobile_to_parents : undefined,
     },
-    tenant,
+    tenant: tenant ? { ...tenant, enabledModules } : undefined,
     token,
   });
 }
@@ -204,11 +234,14 @@ export async function me(req: Request, res: Response): Promise<void> {
       email: user.email,
       fullName: user.full_name,
       role: user.role,
+      customRoleId: req.user.customRoleId ?? null,
+      customRoleName: req.user.customRoleName ?? null,
+      permissions: req.permissions,
       title: user.title,
       mobileNumber: user.mobile_number ?? undefined,
       showMobileToParents: user.role === 'therapist' ? user.show_mobile_to_parents : undefined,
     },
-    tenant,
+    tenant: tenant ? { ...tenant, enabledModules: req.enabledModules ?? tenant.enabledModules } : undefined,
   });
 }
 
