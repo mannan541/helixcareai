@@ -25,6 +25,8 @@ router.post(
   validate([
     body('email').isEmail().normalizeEmail(),
     body('password').notEmpty(),
+    body('tenantId').optional().isUUID(),
+    body('clinicSlug').optional().isString(),
   ]),
   asyncHandler(authController.login)
 );

@@ -7,7 +7,7 @@ type AuthState = {
   user: User | null;
   tenant: TenantSummary | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, tenantId?: string) => Promise<{ requiresTenantSelection?: boolean; tenants?: authApi.TenantLoginOption[] }>;
   setSession: (user: User, tenant: TenantSummary | null, token: string) => void;
   logout: () => void;
   refreshUser: () => Promise<void>;
@@ -42,11 +42,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const login = async (email: string, password: string) => {
-    const { user: u, tenant: t, token } = await authApi.login(email, password);
-    setToken(token);
-    setUser(u);
-    setTenant(t ?? null);
+  const login = async (email: string, password: string, tenantId?: string) => {
+    const res = await authApi.login(email, password, tenantId);
+    if (res.requiresTenantSelection) {
+      return { requiresTenantSelection: true, tenants: res.tenants };
+    }
+    setToken(res.token);
+    setUser(res.user);
+    setTenant(res.tenant ?? null);
+    return { requiresTenantSelection: false };
   };
 
   const setSession = (u: User, t: TenantSummary | null, token: string) => {
