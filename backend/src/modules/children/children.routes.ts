@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body, param } from 'express-validator';
 import { authMiddleware } from '../../middleware/auth';
+import { requireRoles } from '../../middleware/roles';
 import { validate } from '../../middleware/validate';
 import * as childrenController from './children.controller';
 import * as timelineController from '../timeline/timeline.controller';
@@ -57,11 +58,12 @@ router.post(
 
 router.patch(
   '/:id',
+  requireRoles('admin', 'super_admin', 'therapist'),
   validate([
     param('id').isUUID(),
     body('firstName').optional().trim().notEmpty(),
     body('lastName').optional().trim().notEmpty(),
-    body('dateOfBirth').optional().isISO8601(),
+    body('dateOfBirth').optional({ values: 'falsy' }).isISO8601(),
     body('notes').optional().isString(),
     body('diagnosis').optional().isString(),
     body('referredBy').optional().isString(),
@@ -73,6 +75,10 @@ router.patch(
     body('diagnosisDate').optional().isString(),
     body('primaryLanguage').optional().isString(),
     body('communicationType').optional().isString(),
+    body('behavioralNotes').optional().isString(),
+    body('medicalConditions').optional().isString(),
+    body('medications').optional().isString(),
+    body('allergies').optional().isString(),
     body('therapyStartDate').optional().isString(),
     body('therapyStatus').optional().isString(),
     body('assignedTherapistId').optional().isUUID(),

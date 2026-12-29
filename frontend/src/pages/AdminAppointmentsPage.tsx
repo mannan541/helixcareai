@@ -8,6 +8,7 @@ import {
 } from '../api/appointments';
 import type { Appointment } from '../api/types';
 import { errorMessage } from '../api/client';
+import ActivityLogSection from '../components/ActivityLogSection';
 import {
   Spinner,
   ErrorMessage,
@@ -158,6 +159,10 @@ export default function AdminAppointmentsPage() {
         }}
         onCancel={() => setDeleteId(null)}
       />
+
+      <div className="mt-6">
+        <ActivityLogSection module="appointments" title="Appointments Activity Log" />
+      </div>
     </div>
   );
 }

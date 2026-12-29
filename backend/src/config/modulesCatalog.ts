@@ -10,7 +10,8 @@ export type AppModuleKey =
   | 'reports'
   | 'ai_chat'
   | 'users'
-  | 'roles';
+  | 'roles'
+  | 'activity_logs';
 
 export type AppModuleMeta = {
   key: AppModuleKey;
@@ -31,6 +32,7 @@ export const APP_MODULES: AppModuleMeta[] = [
   { key: 'ai_chat', label: 'AI Assistant', description: 'RAG therapy chatbot and AI note conversion' },
   { key: 'users', label: 'User Management', description: 'Approve, create, edit, and disable clinic users' },
   { key: 'roles', label: 'Roles & Permissions', description: 'Create custom roles and assign module access' },
+  { key: 'activity_logs', label: 'Activity Log', description: 'View audit trail of who created, updated, or deleted records' },
 ];
 
 export const ALL_MODULE_KEYS: AppModuleKey[] = APP_MODULES.map((m) => m.key);
@@ -61,6 +63,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, ModulePermissionsMap> = {
     ai_chat: true,
     users: false,
     roles: false,
+    activity_logs: false,
   },
   parent: {
     children: true,
@@ -75,6 +78,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, ModulePermissionsMap> = {
     ai_chat: true,
     users: false,
     roles: false,
+    activity_logs: false,
   },
 };
 

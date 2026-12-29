@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { uploadResourceFile } from '../../lib/fileStorage';
 import * as resourcesService from './resources.service';
+import * as auditService from '../audit/audit.service';
 
 function toResourceDto(
   r: resourcesService.TherapyResourceRow | resourcesService.ResourceWithCreator,
@@ -204,6 +205,16 @@ export async function remove(req: Request, res: Response): Promise<void> {
     res.status(404).json({ error: 'Resource not found' });
     return;
   }
+  await auditService
+    .logActivity({
+      action: 'resource_deleted',
+      module: 'resources',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'resource',
+      entityId: req.params.id,
+    })
+    .catch((err) => console.error('[audit] resource_deleted failed:', err));
   res.json({ ok: true });
 }
 
@@ -220,6 +231,17 @@ export async function assign(req: Request, res: Response): Promise<void> {
     res.status(400).json({ error: 'Unable to assign resource. Check child access.' });
     return;
   }
+  await auditService
+    .logActivity({
+      action: 'resource_assigned',
+      module: 'resources',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'resource',
+      entityId: req.params.id,
+      childId,
+    })
+    .catch((err) => console.error('[audit] resource_assigned failed:', err));
   res.status(201).json({
     assignment: {
       id: row.id,

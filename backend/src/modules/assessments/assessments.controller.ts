@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import * as assessmentsService from './assessments.service';
 import * as customTemplatesService from './customTemplates.service';
+import * as auditService from '../audit/audit.service';
 import { getTemplate as getAssessmentTemplate } from './assessmentTemplates';
 
 function toDto(
@@ -114,6 +115,18 @@ export async function create(req: Request, res: Response): Promise<void> {
     return;
   }
   const withMeta = await assessmentsService.findById(row.id);
+  await auditService
+    .logActivity({
+      action: 'assessment_created',
+      module: 'assessments',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'assessment',
+      entityId: row.id,
+      entityName: assessmentType,
+      childId,
+    })
+    .catch((err) => console.error('[audit] assessment_created failed:', err));
   res.status(201).json({ assessment: withMeta ? toDto(withMeta) : toDto(row) });
 }
 
@@ -123,5 +136,15 @@ export async function remove(req: Request, res: Response): Promise<void> {
     res.status(404).json({ error: 'Assessment not found or cannot delete' });
     return;
   }
+  await auditService
+    .logActivity({
+      action: 'assessment_deleted',
+      module: 'assessments',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'assessment',
+      entityId: req.params.id,
+    })
+    .catch((err) => console.error('[audit] assessment_deleted failed:', err));
   res.json({ ok: true });
 }

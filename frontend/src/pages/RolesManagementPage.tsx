@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import ActivityLogSection from '../components/ActivityLogSection';
 import {
   assignRoleToUsers,
   createRole,
@@ -470,6 +471,10 @@ export default function RolesManagementPage() {
         }}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      <div className="mt-6">
+        <ActivityLogSection module="roles" title="Roles Activity Log" />
+      </div>
     </div>
   );
 }

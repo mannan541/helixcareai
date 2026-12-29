@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import * as sessionsService from './sessions.service';
 import * as childrenService from '../children/children.service';
 import * as notificationsEmit from '../notifications/notifications.emit';
+import * as auditService from '../audit/audit.service';
 
 function toSessionDto(s: sessionsService.SessionRow) {
   return {
@@ -128,6 +129,18 @@ export async function create(req: Request, res: Response): Promise<void> {
     therapistId: session.therapist_id,
   }).catch((err) => console.error('[notifications] notifySessionLogged failed:', err));
   const withUser = await sessionsService.findByIdWithUser(session.id);
+  await auditService
+    .logActivity({
+      action: 'session_created',
+      module: 'sessions',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'session',
+      entityId: session.id,
+      entityName: childName,
+      childId: child.id,
+    })
+    .catch((err) => console.error('[audit] session_created failed:', err));
   console.log('[sessionsController.create] sending success response', { withUser: !!withUser });
   res.status(201).json({ session: withUser ? toSessionDtoWithUser(withUser, req.user!.role) : toSessionDto(session) });
 }
@@ -157,6 +170,17 @@ export async function update(req: Request, res: Response): Promise<void> {
     return;
   }
   const withUser = await sessionsService.findByIdWithUser(updated.id);
+  await auditService
+    .logActivity({
+      action: 'session_updated',
+      module: 'sessions',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'session',
+      entityId: updated.id,
+      childId: updated.child_id,
+    })
+    .catch((err) => console.error('[audit] session_updated failed:', err));
   res.json({ session: withUser ? toSessionDtoWithUser(withUser, req.user!.role) : toSessionDto(updated) });
 }
 
@@ -172,6 +196,16 @@ export async function remove(req: Request, res: Response): Promise<void> {
     return;
   }
   await sessionsService.remove(id, req.user!.userId);
+  await auditService
+    .logActivity({
+      action: 'session_deleted',
+      module: 'sessions',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'session',
+      entityId: id,
+    })
+    .catch((err) => console.error('[audit] session_deleted failed:', err));
   res.status(204).send();
 }
 

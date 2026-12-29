@@ -8,6 +8,7 @@ import { errorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Card, Field, inputCls, btnPrimary, btnSecondary, PageTitle, Spinner, ErrorMessage } from '../components/ui';
 import BackButton from '../components/BackButton';
+import ActivityLogSection from '../components/ActivityLogSection';
 
 const THERAPIST_TITLES = [
   'Speech Therapist',
@@ -304,6 +305,12 @@ export default function UserFormPage() {
           </div>
         </form>
       </Card>
+
+      {isEdit && userId && (
+        <div className="mt-4 max-w-lg">
+          <ActivityLogSection entityType="user" entityId={userId} title="User Activity Log" />
+        </div>
+      )}
     </div>
   );
 }

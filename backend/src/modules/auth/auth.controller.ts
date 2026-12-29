@@ -307,6 +307,7 @@ export async function updateProfile(req: Request, res: Response): Promise<void> 
       return;
     }
   }
+  const beforeUser = await authService.findUserById(req.user.userId, false);
   const updates: Parameters<typeof authService.updateUser>[1] = {
     fullName: fullName?.trim(),
     password: newPassword,
@@ -318,6 +319,33 @@ export async function updateProfile(req: Request, res: Response): Promise<void> 
     res.status(400).json({ error: 'Nothing to update' });
     return;
   }
+  const changes = beforeUser
+    ? auditService.diffFields(
+        beforeUser as unknown as Record<string, unknown>,
+        {
+          fullName: updated.full_name,
+          mobileNumber: updated.mobile_number,
+        },
+        [
+          { beforeKey: 'full_name', afterKey: 'fullName', label: 'Full name' },
+          { beforeKey: 'mobile_number', afterKey: 'mobileNumber', label: 'Mobile number' },
+        ]
+      )
+    : [];
+  await auditService
+    .logActivity({
+      action: 'profile_updated',
+      module: 'profile',
+      actorId: req.user.userId,
+      actorName: updated.full_name,
+      actorRole: req.user.role,
+      entityType: 'user',
+      entityId: updated.id,
+      entityName: updated.full_name,
+      targetUserId: updated.id,
+      changes,
+    })
+    .catch((err) => console.error('[audit] profile_updated failed:', err));
   res.json({
     user: {
       id: updated.id,

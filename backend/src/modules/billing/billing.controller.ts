@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import * as billingService from './billing.service';
 import * as childrenService from '../children/children.service';
+import * as auditService from '../audit/audit.service';
 
 function pkgDto(p: billingService.PackageRow) {
   return {
@@ -287,6 +288,18 @@ export async function createInvoice(req: Request, res: Response): Promise<void> 
     dueDate,
     notes,
   });
+  await auditService
+    .logActivity({
+      action: 'invoice_created',
+      module: 'billing',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'invoice',
+      entityId: row.id,
+      entityName: row.title,
+      childId: row.child_id,
+    })
+    .catch((err) => console.error('[audit] invoice_created failed:', err));
   res.status(201).json({ invoice: invDto(row) });
 }
 
@@ -300,6 +313,18 @@ export async function updateInvoice(req: Request, res: Response): Promise<void> 
     res.status(409).json({ error: 'This invoice is already paid and cannot be edited.' });
     return;
   }
+  await auditService
+    .logActivity({
+      action: 'invoice_updated',
+      module: 'billing',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'invoice',
+      entityId: result.invoice!.id,
+      entityName: result.invoice!.title,
+      childId: result.invoice!.child_id,
+    })
+    .catch((err) => console.error('[audit] invoice_updated failed:', err));
   res.json({ invoice: invDto(result.invoice!) });
 }
 
@@ -310,6 +335,18 @@ export async function payInvoice(req: Request, res: Response): Promise<void> {
     res.status(404).json({ error: 'Invoice not found or already paid' });
     return;
   }
+  await auditService
+    .logActivity({
+      action: 'invoice_paid',
+      module: 'billing',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'invoice',
+      entityId: row.id,
+      entityName: row.title,
+      childId: row.child_id,
+    })
+    .catch((err) => console.error('[audit] invoice_paid failed:', err));
   res.json({ invoice: invDto(row) });
 }
 
@@ -320,7 +357,19 @@ export async function billSession(req: Request, res: Response): Promise<void> {
       res.status(400).json({ error: 'Invalid session or child' });
       return;
     }
-    res.status(201).json({ invoice: invDto(row) });
+    await auditService
+    .logActivity({
+      action: 'invoice_created',
+      module: 'billing',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'invoice',
+      entityId: row.id,
+      entityName: row.title,
+      childId: row.child_id,
+    })
+    .catch((err) => console.error('[audit] invoice_created failed:', err));
+  res.status(201).json({ invoice: invDto(row) });
   } catch (e: unknown) {
     res.status(400).json({ error: (e as Error).message });
   }

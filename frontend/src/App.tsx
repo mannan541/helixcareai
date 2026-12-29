@@ -40,6 +40,7 @@ import ClinicSignupPage from './pages/ClinicSignupPage';
 import ClinicSettingsPage from './pages/ClinicSettingsPage';
 import SuperAdminPage from './pages/SuperAdminPage';
 import RolesManagementPage from './pages/RolesManagementPage';
+import ActivityLogPage from './pages/ActivityLogPage';
 // Marketing
 import MarketingLayout from './components/marketing/MarketingLayout';
 import HomePage from './pages/marketing/HomePage';
@@ -91,6 +92,7 @@ export default function App() {
             <Route path="/super-admin" element={<SuperAdminPage />} />
             <Route path="/admin/clinic-settings" element={<ClinicSettingsPage />} />
             <Route path="/admin/roles" element={<RolesManagementPage />} />
+            <Route path="/activity-logs" element={<ActivityLogPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/profile" element={<EditProfilePage />} />
@@ -137,6 +139,7 @@ export default function App() {
             <Route path="/admin/billing" element={<AdminBillingPage />} />
             <Route path="/analytics/therapist" element={<TherapistAnalyticsPage />} />
             <Route path="/billing/parent" element={<ParentBillingPage />} />
+            <Route path="/billing/invoices/:invoiceId" element={<InvoiceDetailPage />} />
             <Route path="/billing/:invoiceId" element={<InvoiceDetailPage />} />
             <Route path="/admin/billing/invoices/:invoiceId" element={<InvoiceDetailPage />} />
           </Route>

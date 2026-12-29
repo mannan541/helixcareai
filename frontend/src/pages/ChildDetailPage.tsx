@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { getChild, deleteChild } from '../api/children';
+import { getChild, deleteChild, updateChild } from '../api/children';
 import { listTherapists } from '../api/auth';
 import { getChildBilling, type ChildBillingAccount } from '../api/billing';
 import type { Child, User } from '../api/types';
@@ -13,6 +13,7 @@ import {
   ErrorMessage,
   EmptyState,
   PageTitle,
+  btnPrimary,
   btnSecondary,
   btnDanger,
   inputCls,
@@ -20,7 +21,14 @@ import {
   ConfirmDialog,
 } from '../components/ui';
 import BackButton from '../components/BackButton';
-import { formatDate, formatMoney } from '../utils/format';
+import ActivityLogSection from '../components/ActivityLogSection';
+import { formatDate, formatMoney, toDateInput } from '../utils/format';
+import {
+  AUTISM_LEVELS,
+  CHILD_GENDERS,
+  CHILD_STATUSES,
+  COMMUNICATION_TYPES,
+} from '../utils/childOptions';
 
 function InvoiceStatus({ status }: { status: string }) {
   const colors: Record<string, string> = {
@@ -75,6 +83,36 @@ export default function ChildDetailPage() {
   const [billingFrom, setBillingFrom] = useState('');
   const [billingTo, setBillingTo] = useState('');
 
+  // Inline edit state for Profile card
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileForm, setProfileForm] = useState({
+    firstName: '',
+    lastName: '',
+    childCode: '',
+    gender: '',
+    dateOfBirth: '',
+    primaryLanguage: '',
+    communicationType: '',
+    referredBy: '',
+    status: '',
+  });
+
+  // Inline edit state for Diagnosis card
+  const [editingDiagnosis, setEditingDiagnosis] = useState(false);
+  const [diagnosisSaving, setDiagnosisSaving] = useState(false);
+  const [diagnosisError, setDiagnosisError] = useState('');
+  const [diagnosisForm, setDiagnosisForm] = useState({
+    diagnosis: '',
+    diagnosisType: '',
+    autismLevel: '',
+    diagnosisDate: '',
+    medicalConditions: '',
+    medications: '',
+    allergies: '',
+  });
+
   const load = async () => {
     if (!childId) return;
     setLoading(true);
@@ -102,8 +140,94 @@ export default function ChildDetailPage() {
   if (error) return <ErrorMessage error={error} onRetry={load} />;
   if (!child || !childId) return null;
 
-  const canEdit = user?.role === 'admin' || user?.role === 'therapist';
-  const isAdmin = user?.role === 'admin';
+  const hasChildrenPermission =
+    user?.role === 'super_admin' || !user?.permissions || user.permissions.children !== false;
+  const canEdit =
+    (user?.role === 'admin' || user?.role === 'super_admin' || user?.role === 'therapist') &&
+    hasChildrenPermission;
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
+
+  const startEditProfile = () => {
+    if (!canEdit) return;
+    setProfileError('');
+    setProfileForm({
+      firstName: child.firstName ?? '',
+      lastName: child.lastName ?? '',
+      childCode: child.childCode ?? '',
+      gender: child.gender ?? '',
+      dateOfBirth: toDateInput(child.dateOfBirth),
+      primaryLanguage: child.primaryLanguage ?? '',
+      communicationType: child.communicationType ?? '',
+      referredBy: child.referredBy ?? '',
+      status: child.status ?? '',
+    });
+    setEditingProfile(true);
+  };
+
+  const saveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    setProfileError('');
+    setProfileSaving(true);
+    try {
+      const updated = await updateChild(childId, {
+        firstName: profileForm.firstName.trim(),
+        lastName: profileForm.lastName.trim(),
+        childCode: profileForm.childCode.trim(),
+        gender: profileForm.gender,
+        dateOfBirth: profileForm.dateOfBirth,
+        primaryLanguage: profileForm.primaryLanguage.trim(),
+        communicationType: profileForm.communicationType,
+        referredBy: profileForm.referredBy.trim(),
+        status: profileForm.status,
+      });
+      setChild((prev) => (prev ? { ...prev, ...updated } : updated));
+      setEditingProfile(false);
+    } catch (err) {
+      setProfileError(errorMessage(err));
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  const startEditDiagnosis = () => {
+    if (!canEdit) return;
+    setDiagnosisError('');
+    setDiagnosisForm({
+      diagnosis: child.diagnosis ?? '',
+      diagnosisType: child.diagnosisType ?? '',
+      autismLevel: child.autismLevel ?? '',
+      diagnosisDate: toDateInput(child.diagnosisDate),
+      medicalConditions: child.medicalConditions ?? '',
+      medications: child.medications ?? '',
+      allergies: child.allergies ?? '',
+    });
+    setEditingDiagnosis(true);
+  };
+
+  const saveDiagnosis = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    setDiagnosisError('');
+    setDiagnosisSaving(true);
+    try {
+      const updated = await updateChild(childId, {
+        diagnosis: diagnosisForm.diagnosis.trim(),
+        diagnosisType: diagnosisForm.diagnosisType.trim(),
+        autismLevel: diagnosisForm.autismLevel,
+        diagnosisDate: diagnosisForm.diagnosisDate,
+        medicalConditions: diagnosisForm.medicalConditions.trim(),
+        medications: diagnosisForm.medications.trim(),
+        allergies: diagnosisForm.allergies.trim(),
+      });
+      setChild((prev) => (prev ? { ...prev, ...updated } : updated));
+      setEditingDiagnosis(false);
+    } catch (err) {
+      setDiagnosisError(errorMessage(err));
+    } finally {
+      setDiagnosisSaving(false);
+    }
+  };
   const assignedIds = child.assignedTherapistIds ?? (child.assignedTherapistId ? [child.assignedTherapistId] : []);
   const assignedTherapists = therapists.filter((t) => assignedIds.includes(t.id));
 
@@ -157,30 +281,249 @@ export default function ChildDetailPage() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <h2 className="mb-2 font-bold">Profile</h2>
-          <InfoRow label="Child code" value={child.childCode} />
-          <InfoRow label="Gender" value={child.gender} />
-          <InfoRow label="Date of birth" value={child.dateOfBirth ? formatDate(child.dateOfBirth) : null} />
-          <InfoRow label="Primary language" value={child.primaryLanguage} />
-          <InfoRow label="Communication type" value={child.communicationType} />
-          <InfoRow label="Referred by" value={child.referredBy} />
-          {child.status && (
-            <div className="flex justify-between gap-4 py-1.5 text-sm">
-              <span className="text-slate-500">Status</span>
-              <StatusBadge status={child.status} />
-            </div>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="font-bold">Profile</h2>
+            {canEdit && !editingProfile && (
+              <button
+                type="button"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                onClick={startEditProfile}
+              >
+                Edit
+              </button>
+            )}
+          </div>
+          {editingProfile && canEdit ? (
+            <form onSubmit={saveProfile} className="space-y-3">
+              {profileError && <ErrorMessage error={profileError} />}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="First name" required>
+                  <input
+                    className={inputCls}
+                    value={profileForm.firstName}
+                    onChange={(e) => setProfileForm((f) => ({ ...f, firstName: e.target.value }))}
+                    required
+                  />
+                </Field>
+                <Field label="Last name" required>
+                  <input
+                    className={inputCls}
+                    value={profileForm.lastName}
+                    onChange={(e) => setProfileForm((f) => ({ ...f, lastName: e.target.value }))}
+                    required
+                  />
+                </Field>
+                <Field label="Child code">
+                  <input
+                    className={inputCls}
+                    value={profileForm.childCode}
+                    onChange={(e) => setProfileForm((f) => ({ ...f, childCode: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Gender">
+                  <select
+                    className={inputCls}
+                    value={profileForm.gender}
+                    onChange={(e) => setProfileForm((f) => ({ ...f, gender: e.target.value }))}
+                  >
+                    <option value="">—</option>
+                    {CHILD_GENDERS.map((g) => (
+                      <option key={g} value={g}>{g}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Date of birth">
+                  <input
+                    type="date"
+                    className={inputCls}
+                    value={profileForm.dateOfBirth}
+                    onChange={(e) => setProfileForm((f) => ({ ...f, dateOfBirth: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Primary language">
+                  <input
+                    className={inputCls}
+                    value={profileForm.primaryLanguage}
+                    onChange={(e) => setProfileForm((f) => ({ ...f, primaryLanguage: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Communication type">
+                  <select
+                    className={inputCls}
+                    value={profileForm.communicationType}
+                    onChange={(e) => setProfileForm((f) => ({ ...f, communicationType: e.target.value }))}
+                  >
+                    <option value="">—</option>
+                    {COMMUNICATION_TYPES.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Referred by">
+                  <input
+                    className={inputCls}
+                    value={profileForm.referredBy}
+                    onChange={(e) => setProfileForm((f) => ({ ...f, referredBy: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Status">
+                  <select
+                    className={inputCls}
+                    value={profileForm.status}
+                    onChange={(e) => setProfileForm((f) => ({ ...f, status: e.target.value }))}
+                  >
+                    <option value="">—</option>
+                    {CHILD_STATUSES.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  className={btnSecondary}
+                  disabled={profileSaving}
+                  onClick={() => {
+                    setEditingProfile(false);
+                    setProfileError('');
+                  }}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className={btnPrimary} disabled={profileSaving}>
+                  {profileSaving ? 'Saving…' : 'Save'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <InfoRow label="Child code" value={child.childCode} />
+              <InfoRow label="Gender" value={child.gender} />
+              <InfoRow label="Date of birth" value={child.dateOfBirth ? formatDate(child.dateOfBirth) : null} />
+              <InfoRow label="Primary language" value={child.primaryLanguage} />
+              <InfoRow label="Communication type" value={child.communicationType} />
+              <InfoRow label="Referred by" value={child.referredBy} />
+              {child.status && (
+                <div className="flex justify-between gap-4 py-1.5 text-sm">
+                  <span className="text-slate-500">Status</span>
+                  <StatusBadge status={child.status} />
+                </div>
+              )}
+            </>
           )}
         </Card>
 
         <Card>
-          <h2 className="mb-2 font-bold">Diagnosis</h2>
-          <InfoRow label="Diagnosis" value={child.diagnosis} />
-          <InfoRow label="Diagnosis type" value={child.diagnosisType} />
-          <InfoRow label="Autism level" value={child.autismLevel} />
-          <InfoRow label="Diagnosis date" value={child.diagnosisDate ? formatDate(child.diagnosisDate) : null} />
-          <InfoRow label="Medical conditions" value={child.medicalConditions} />
-          <InfoRow label="Medications" value={child.medications} />
-          <InfoRow label="Allergies" value={child.allergies} />
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="font-bold">Diagnosis</h2>
+            {canEdit && !editingDiagnosis && (
+              <button
+                type="button"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                onClick={startEditDiagnosis}
+              >
+                Edit
+              </button>
+            )}
+          </div>
+          {editingDiagnosis && canEdit ? (
+            <form onSubmit={saveDiagnosis} className="space-y-3">
+              {diagnosisError && <ErrorMessage error={diagnosisError} />}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Diagnosis">
+                  <input
+                    className={inputCls}
+                    value={diagnosisForm.diagnosis}
+                    onChange={(e) => setDiagnosisForm((f) => ({ ...f, diagnosis: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Diagnosis type">
+                  <input
+                    className={inputCls}
+                    value={diagnosisForm.diagnosisType}
+                    onChange={(e) => setDiagnosisForm((f) => ({ ...f, diagnosisType: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Autism level">
+                  <select
+                    className={inputCls}
+                    value={diagnosisForm.autismLevel}
+                    onChange={(e) => setDiagnosisForm((f) => ({ ...f, autismLevel: e.target.value }))}
+                  >
+                    <option value="">—</option>
+                    {AUTISM_LEVELS.map((l) => (
+                      <option key={l} value={l}>{l}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Diagnosis date">
+                  <input
+                    type="date"
+                    className={inputCls}
+                    value={diagnosisForm.diagnosisDate}
+                    onChange={(e) => setDiagnosisForm((f) => ({ ...f, diagnosisDate: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Medical conditions">
+                  <input
+                    className={inputCls}
+                    value={diagnosisForm.medicalConditions}
+                    onChange={(e) => setDiagnosisForm((f) => ({ ...f, medicalConditions: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Medications">
+                  <input
+                    className={inputCls}
+                    value={diagnosisForm.medications}
+                    onChange={(e) => setDiagnosisForm((f) => ({ ...f, medications: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Allergies">
+                  <input
+                    className={inputCls}
+                    value={diagnosisForm.allergies}
+                    onChange={(e) => setDiagnosisForm((f) => ({ ...f, allergies: e.target.value }))}
+                  />
+                </Field>
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  className={btnSecondary}
+                  disabled={diagnosisSaving}
+                  onClick={() => {
+                    setEditingDiagnosis(false);
+                    setDiagnosisError('');
+                  }}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className={btnPrimary} disabled={diagnosisSaving}>
+                  {diagnosisSaving ? 'Saving…' : 'Save'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <InfoRow label="Diagnosis" value={child.diagnosis} />
+              <InfoRow label="Diagnosis type" value={child.diagnosisType} />
+              <InfoRow label="Autism level" value={child.autismLevel} />
+              <InfoRow label="Diagnosis date" value={child.diagnosisDate ? formatDate(child.diagnosisDate) : null} />
+              <InfoRow label="Medical conditions" value={child.medicalConditions} />
+              <InfoRow label="Medications" value={child.medications} />
+              <InfoRow label="Allergies" value={child.allergies} />
+              {!child.diagnosis &&
+                !child.diagnosisType &&
+                !child.autismLevel &&
+                !child.diagnosisDate &&
+                !child.medicalConditions &&
+                !child.medications &&
+                !child.allergies && (
+                  <p className="text-sm text-slate-500">No diagnosis details recorded yet</p>
+                )}
+            </>
+          )}
         </Card>
 
         <Card>
@@ -349,6 +692,13 @@ export default function ChildDetailPage() {
           </div>
         )}
       </Card>
+
+      <ActivityLogSection
+        entityType="child"
+        entityId={childId}
+        title="Profile Activity Log"
+        refreshKey={child.updatedAt}
+      />
 
       <ConfirmDialog
         open={confirmDelete}

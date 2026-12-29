@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import ActivityLogSection from '../components/ActivityLogSection';
 import {
   listResources,
   createResourceWithFile,
@@ -462,6 +463,10 @@ export default function ResourceLibraryPage() {
           .
         </p>
       </Card>
+
+      <div className="mt-6">
+        <ActivityLogSection module="resources" title="Resources Activity Log" />
+      </div>
     </div>
   );
 }

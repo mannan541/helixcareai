@@ -4,6 +4,7 @@ import * as authApi from '../api/auth';
 import { errorMessage } from '../api/client';
 import { Card, Field, inputCls, btnPrimary, PageTitle, ErrorMessage } from '../components/ui';
 import BackButton from '../components/BackButton';
+import ActivityLogSection from '../components/ActivityLogSection';
 
 export default function EditProfilePage() {
   const { user, refreshUser } = useAuth();
@@ -120,6 +121,10 @@ export default function EditProfilePage() {
           </button>
         </form>
       </Card>
+
+      <div className="mt-4 max-w-lg">
+        <ActivityLogSection entityType="user" entityId={user.id} title="Profile Activity Log" />
+      </div>
     </div>
   );
 }

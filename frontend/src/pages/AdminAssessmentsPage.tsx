@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import ActivityLogSection from '../components/ActivityLogSection';
 import {
   listAssessmentTemplates,
   listRecentAssessments,
@@ -292,6 +293,10 @@ export default function AdminAssessmentsPage() {
         }}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      <div className="mt-6">
+        <ActivityLogSection module="assessments" title="Assessments Activity Log" />
+      </div>
     </div>
   );
 }

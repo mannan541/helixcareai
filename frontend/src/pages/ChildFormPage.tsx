@@ -8,11 +8,12 @@ import { useAuth } from '../context/AuthContext';
 import { Card, Field, inputCls, btnPrimary, btnSecondary, PageTitle, Spinner, ErrorMessage } from '../components/ui';
 import BackButton from '../components/BackButton';
 import { toDateInput } from '../utils/format';
-
-const GENDERS = ['Male', 'Female', 'Other'];
-const AUTISM_LEVELS = ['Level 1', 'Level 2', 'Level 3'];
-const THERAPY_STATUSES = ['active', 'paused', 'discharged'];
-const COMMUNICATION_TYPES = ['Verbal', 'Non-verbal', 'Minimally verbal', 'AAC device'];
+import {
+  AUTISM_LEVELS,
+  CHILD_GENDERS as GENDERS,
+  COMMUNICATION_TYPES,
+  THERAPY_STATUSES,
+} from '../utils/childOptions';
 
 export default function ChildFormPage() {
   const { childId } = useParams<{ childId: string }>();

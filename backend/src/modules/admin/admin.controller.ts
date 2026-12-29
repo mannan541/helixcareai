@@ -123,6 +123,18 @@ export async function createUser(req: Request, res: Response): Promise<void> {
   if (role === 'parent' && childIds && Array.isArray(childIds) && childIds.length > 0) {
     await childrenService.assignChildrenToUser(childIds, user.id);
   }
+  await auditService
+    .logActivity({
+      action: 'user_created',
+      module: 'users',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'user',
+      entityId: user.id,
+      entityName: user.full_name,
+      targetUserId: user.id,
+    })
+    .catch((err) => console.error('[audit] user_created failed:', err));
   res.status(201).json({
     user: { id: user.id, email: user.email, fullName: user.full_name, role: user.role, customRoleId: user.custom_role_id, title: user.title },
     message: 'User created with default password 12345678. They can sign in immediately (no approval required).',
@@ -260,6 +272,34 @@ export async function updateUser(req: Request, res: Response): Promise<void> {
     const validIds = childIds.filter((c): c is string => typeof c === 'string' && /^[0-9a-f-]{36}$/i.test(c));
     await childrenService.setParentChildren(userToReturn.id, validIds);
   }
+  const userChanges = auditService.diffFields(
+    user as unknown as Record<string, unknown>,
+    {
+      fullName: userToReturn.full_name,
+      role: userToReturn.role,
+      title: userToReturn.title,
+      mobileNumber: userToReturn.mobile_number,
+    },
+    [
+      { beforeKey: 'full_name', afterKey: 'fullName', label: 'Full name' },
+      { beforeKey: 'role', afterKey: 'role', label: 'Role' },
+      { beforeKey: 'title', afterKey: 'title', label: 'Title' },
+      { beforeKey: 'mobile_number', afterKey: 'mobileNumber', label: 'Mobile number' },
+    ]
+  );
+  await auditService
+    .logActivity({
+      action: 'user_updated',
+      module: 'users',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'user',
+      entityId: userToReturn.id,
+      entityName: userToReturn.full_name,
+      targetUserId: userToReturn.id,
+      changes: userChanges,
+    })
+    .catch((err) => console.error('[audit] user_updated failed:', err));
   res.json({
     user: {
       id: userToReturn.id,

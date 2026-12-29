@@ -1,5 +1,30 @@
 import { Request, Response } from 'express';
 import * as childrenService from './children.service';
+import * as auditService from '../audit/audit.service';
+
+const CHILD_DIFF_FIELDS = [
+  { beforeKey: 'first_name', afterKey: 'firstName', label: 'First name' },
+  { beforeKey: 'last_name', afterKey: 'lastName', label: 'Last name' },
+  { beforeKey: 'child_code', afterKey: 'childCode', label: 'Child code' },
+  { beforeKey: 'gender', afterKey: 'gender', label: 'Gender' },
+  { beforeKey: 'date_of_birth', afterKey: 'dateOfBirth', label: 'Date of birth' },
+  { beforeKey: 'primary_language', afterKey: 'primaryLanguage', label: 'Primary language' },
+  { beforeKey: 'communication_type', afterKey: 'communicationType', label: 'Communication type' },
+  { beforeKey: 'referred_by', afterKey: 'referredBy', label: 'Referred by' },
+  { beforeKey: 'status', afterKey: 'status', label: 'Status' },
+  { beforeKey: 'diagnosis', afterKey: 'diagnosis', label: 'Diagnosis' },
+  { beforeKey: 'diagnosis_type', afterKey: 'diagnosisType', label: 'Diagnosis type' },
+  { beforeKey: 'autism_level', afterKey: 'autismLevel', label: 'Autism level' },
+  { beforeKey: 'diagnosis_date', afterKey: 'diagnosisDate', label: 'Diagnosis date' },
+  { beforeKey: 'medical_conditions', afterKey: 'medicalConditions', label: 'Medical conditions' },
+  { beforeKey: 'medications', afterKey: 'medications', label: 'Medications' },
+  { beforeKey: 'allergies', afterKey: 'allergies', label: 'Allergies' },
+  { beforeKey: 'therapy_status', afterKey: 'therapyStatus', label: 'Therapy status' },
+  { beforeKey: 'therapy_start_date', afterKey: 'therapyStartDate', label: 'Therapy start date' },
+  { beforeKey: 'sessions_per_week', afterKey: 'sessionsPerWeek', label: 'Sessions per week' },
+  { beforeKey: 'notes', afterKey: 'notes', label: 'Notes' },
+  { beforeKey: 'behavioral_notes', afterKey: 'behavioralNotes', label: 'Behavioral notes' },
+];
 
 function toChildDto(c: childrenService.ChildRow): Record<string, unknown> {
   const base: Record<string, unknown> = {
@@ -134,6 +159,18 @@ export async function create(req: Request, res: Response): Promise<void> {
     motorSkillScore: body.motorSkillScore != null ? Number(body.motorSkillScore) : undefined,
     status: body.status != null ? String(body.status) : undefined,
   });
+  await auditService
+    .logActivity({
+      action: 'child_created',
+      module: 'children',
+      actorId: req.user.userId,
+      actorRole: req.user.role,
+      entityType: 'child',
+      entityId: child.id,
+      entityName: `${child.first_name} ${child.last_name}`.trim(),
+      childId: child.id,
+    })
+    .catch((err) => console.error('[audit] child_created failed:', err));
   res.status(201).json({ child: toChildDto(child) });
 }
 
@@ -192,6 +229,21 @@ export async function update(req: Request, res: Response): Promise<void> {
     res.status(500).json({ error: 'Update failed' });
     return;
   }
+  const changes = auditService.diffFields(child as unknown as Record<string, unknown>, body, CHILD_DIFF_FIELDS);
+  const childName = `${updated.first_name} ${updated.last_name}`.trim();
+  await auditService
+    .logActivity({
+      action: 'child_updated',
+      module: 'children',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'child',
+      entityId: updated.id,
+      entityName: childName,
+      childId: updated.id,
+      changes,
+    })
+    .catch((err) => console.error('[audit] child_updated failed:', err));
   const therapistIds = await childrenService.getChildTherapistIds(id);
   res.json({ child: { ...toChildDto(updated), assignedTherapistIds: therapistIds } });
 }
@@ -209,5 +261,17 @@ export async function remove(req: Request, res: Response): Promise<void> {
     return;
   }
   await childrenService.remove(id, req.user!.userId);
+  await auditService
+    .logActivity({
+      action: 'child_deleted',
+      module: 'children',
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'child',
+      entityId: id,
+      entityName: `${child.first_name} ${child.last_name}`.trim(),
+      childId: id,
+    })
+    .catch((err) => console.error('[audit] child_deleted failed:', err));
   res.status(204).send();
 }

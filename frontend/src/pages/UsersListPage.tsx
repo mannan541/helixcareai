@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { listUsers, approveUser, disableUser, enableUser, deleteUser, updateUser } from '../api/admin';
 import type { User } from '../api/types';
 import { errorMessage } from '../api/client';
+import ActivityLogSection from '../components/ActivityLogSection';
 import { useAuth } from '../context/AuthContext';
 import {
   Card,
@@ -240,6 +241,10 @@ export default function UsersListPage() {
         }}
         onCancel={() => setPromoteTarget(null)}
       />
+
+      <div className="mt-6">
+        <ActivityLogSection module="users" title="Users Activity Log" />
+      </div>
     </div>
   );
 }

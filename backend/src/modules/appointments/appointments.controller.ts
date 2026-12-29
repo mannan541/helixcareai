@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import * as appointmentsService from './appointments.service';
 import * as notificationsService from '../notifications/notifications.service';
+import * as auditService from '../audit/audit.service';
 import { query, queryOne } from '../../config/database';
 
 export async function createAppointment(req: Request, res: Response) {
@@ -23,6 +24,17 @@ export async function createAppointment(req: Request, res: Response) {
         });
 
         res.status(201).json({ appointment });
+        auditService
+          .logActivity({
+            action: 'appointment_created',
+            module: 'appointments',
+            actorId: userId,
+            actorRole: role,
+            entityType: 'appointment',
+            entityId: appointment.id,
+            childId,
+          })
+          .catch((err) => console.error('[audit] appointment_created failed:', err));
     } catch (err: any) {
         res.status(500).json({ error: err.message });
     }
@@ -66,12 +78,21 @@ export async function approveAppointment(req: Request, res: Response) {
         }
 
         const appointment = await appointmentsService.updateStatus(id, 'approved', adminId);
-        console.log('[appointmentsController.approveAppointment] result:', { id, success: !!appointment });
         if (!appointment) {
             return res.status(404).json({ error: 'Appointment not found' });
         }
-
         res.json({ appointment });
+        auditService
+          .logActivity({
+            action: 'appointment_approved',
+            module: 'appointments',
+            actorId: adminId,
+            actorRole: (req as any).user.role,
+            entityType: 'appointment',
+            entityId: id,
+            childId: appointment.child_id,
+          })
+          .catch((err) => console.error('[audit] appointment_approved failed:', err));
     } catch (err: any) {
         res.status(500).json({ error: err.message });
     }
@@ -111,6 +132,17 @@ export async function updateAppointmentStatus(req: Request, res: Response) {
         }
 
         res.json({ appointment });
+        auditService
+          .logActivity({
+            action: `appointment_${status}`,
+            module: 'appointments',
+            actorId: userId,
+            actorRole: role,
+            entityType: 'appointment',
+            entityId: id,
+            childId: appointment.child_id,
+          })
+          .catch((err) => console.error('[audit] appointment_status failed:', err));
     } catch (err: any) {
         res.status(500).json({ error: err.message });
     }

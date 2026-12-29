@@ -5,6 +5,7 @@ import type { Child } from '../api/types';
 import { errorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Card, Spinner, ErrorMessage, EmptyState, PageTitle, btnPrimary, inputCls, StatusBadge } from '../components/ui';
+import ActivityLogSection from '../components/ActivityLogSection';
 import { formatDate } from '../utils/format';
 
 export default function ChildrenListPage() {
@@ -96,6 +97,10 @@ export default function ChildrenListPage() {
           ))}
         </div>
       )}
+
+      <div className="mt-6">
+        <ActivityLogSection module="children" title="Children Activity Log" />
+      </div>
     </div>
   );
 }

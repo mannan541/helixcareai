@@ -7,6 +7,7 @@ import { errorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Card, Field, Spinner, ErrorMessage, EmptyState, PageTitle, btnPrimary, btnSecondary, inputCls } from '../components/ui';
 import BackButton from '../components/BackButton';
+import ActivityLogSection from '../components/ActivityLogSection';
 import { formatDate } from '../utils/format';
 import {
   CORE_SESSION_METRICS,
@@ -255,6 +256,10 @@ export default function SessionsPage() {
           })}
         </div>
       )}
+
+      <div className="mt-6">
+        <ActivityLogSection module="sessions" entityType="child" entityId={childId} title="Sessions Activity Log" />
+      </div>
     </div>
   );
 }

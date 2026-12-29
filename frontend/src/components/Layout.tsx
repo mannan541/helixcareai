@@ -34,6 +34,9 @@ function buildNav(role: string, permissions?: Record<string, boolean>) {
     items.push({ to: '/appointments/book', label: 'Book Appointment', icon: '➕', module: 'appointments' });
   }
   items.push({ to: '/chat', label: 'AI Assistant', icon: '💬', module: 'ai_chat' });
+  if (role === 'admin' || role === 'super_admin' || permissions?.activity_logs === true) {
+    items.push({ to: '/activity-logs', label: 'Activity Log', icon: '📜', module: 'activity_logs' });
+  }
 
   if (role === 'super_admin' || !permissions) return items;
   return items.filter((item) => !item.module || permissions[item.module] !== false);

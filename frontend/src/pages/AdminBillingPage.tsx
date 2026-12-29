@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import ActivityLogSection from '../components/ActivityLogSection';
 import {
   getOutstanding,
   listPackages,
@@ -1085,6 +1086,10 @@ export default function AdminBillingPage() {
         onConfirm={confirmDelete}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      <div className="mt-6">
+        <ActivityLogSection module="billing" title="Billing Activity Log" />
+      </div>
     </div>
   );
 }

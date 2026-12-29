@@ -24,6 +24,7 @@ import billingRoutes from './modules/billing/billing.routes';
 import tenantsRoutes from './modules/tenants/tenants.routes';
 import superAdminRoutes from './modules/tenants/superAdmin.routes';
 import rolesRoutes from './modules/roles/roles.routes';
+import auditRoutes from './modules/audit/audit.routes';
 import { authMiddleware } from './middleware/auth';
 import { requireModule } from './middleware/permissions';
 
@@ -58,6 +59,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/tenants', tenantsRoutes);
 app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/roles', rolesRoutes);
+app.use('/api/activity-logs', auditRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/children', authMiddleware, requireModule('children'), childrenRoutes);
 app.use('/api/sessions', authMiddleware, requireModule('sessions'), sessionsRoutes);
